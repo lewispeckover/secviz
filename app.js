@@ -2050,35 +2050,49 @@ class SecurityGroupVisualizer {
         const fromNode = this.nodes.find(n => n.id === edge.from);
         const toNode = this.nodes.find(n => n.id === edge.to);
 
-        const detailsContent = document.getElementById('details-content');
-        detailsContent.innerHTML = `
-            <div class="detail-item">
-                <div class="detail-label">From:</div>
-                <div class="detail-value">${fromNode.label}</div>
-            </div>
-            <div class="detail-item">
-                <div class="detail-label">To:</div>
-                <div class="detail-value">${toNode.label}</div>
-            </div>
-            ${rules.map((rule, idx) => `
+        const panel = document.getElementById('node-details-panel');
+        const titleElement = document.getElementById('node-details-title');
+        const content = document.getElementById('node-details-content');
+        const tabsContainer = document.getElementById('node-details-tabs');
+        
+        if (!panel || !content || !titleElement || !tabsContainer) return;
+
+        // Update title
+        titleElement.textContent = 'Edge Details';
+
+        // Hide tabs for edge details
+        tabsContainer.innerHTML = '';
+
+        // Update content with edge details
+        content.innerHTML = `
+            <div class="node-details-tab-content active">
                 <div class="detail-item">
-                    <div class="detail-label">Rule ${idx + 1}:</div>
-                    <div class="detail-value">
-                        Protocol: ${rule.protocol}<br>
-                        Port: ${rule.portRange}<br>
-                        Source Type: ${rule.type}<br>
-                        ${rule.description ? `Description: ${rule.description}<br>` : ''}
-                    </div>
+                    <div class="detail-label">From:</div>
+                    <div class="detail-value">${fromNode.label}</div>
                 </div>
-            `).join('')}
+                <div class="detail-item">
+                    <div class="detail-label">To:</div>
+                    <div class="detail-value">${toNode.label}</div>
+                </div>
+                ${rules.map((rule, idx) => `
+                    <div class="detail-item">
+                        <div class="detail-label">Rule ${idx + 1}:</div>
+                        <div class="detail-value">
+                            Protocol: ${rule.protocol}<br>
+                            Port: ${rule.portRange}<br>
+                            Source Type: ${rule.type}<br>
+                            ${rule.description ? `Description: ${rule.description}<br>` : ''}
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
         `;
 
-        const panel = document.getElementById('details-panel');
         panel.classList.add('visible');
     }
 
     hideEdgeDetails() {
-        const panel = document.getElementById('details-panel');
+        const panel = document.getElementById('node-details-panel');
         if (panel) {
             panel.classList.remove('visible');
         }
