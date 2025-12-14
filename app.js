@@ -338,11 +338,14 @@ class SecurityGroupVisualizer {
             const isInternal = this.isSecurityGroupInternal(sg, securityGroups, vpcCidrBlocksForSg, prefixLists);
             const groupType = isInternal ? 'securityGroupInternal' : 'securityGroup';
             
+            // Store security group data for node details
             this.nodes.push({
                 id: index,
                 label: label,
                 group: groupType,
-                title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}\n${isInternal ? 'Internal-only (all ingress from within VPC)' : ''}`
+                title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}${isInternal ? '\nInternal-only (all ingress from within VPC)' : ''}`,
+                sgId: sg.GroupId,
+                sgData: sg
             });
         });
 
@@ -484,6 +487,39 @@ class SecurityGroupVisualizer {
             eni.Groups && eni.Groups.some(g => g.GroupId === sgId)
         );
     }
+
+    findAllEnisForSecurityGroup(sgId) {
+        // Find all network interfaces associated with a security group
+        if (this._cachedEnis === null) {
+            this._cachedEnis = this.extractNetworkInterfaces(this.data.networkInterfaces);
+        }
+        return this._cachedEnis.filter(eni => 
+            eni.Groups && eni.Groups.some(g => g.GroupId === sgId)
+        );
+    }
+
+    getEniInfo(eni) {
+        // Get formatted information about a network interface for display in node
+        const eniId = eni.NetworkInterfaceId || 'N/A';
+        let parts = [];
+        
+        if (eni.PrivateIpAddress) {
+            parts.push(eni.PrivateIpAddress);
+        }
+        
+        if (eni.Attachment && eni.Attachment.InstanceId) {
+            const instance = this.findInstance(eni.Attachment.InstanceId);
+            if (instance && instance.Tags) {
+                const nameTag = instance.Tags.find(t => t.Key === 'Name');
+                if (nameTag) {
+                    parts.push(nameTag.Value);
+                }
+            }
+        }
+        
+        return parts.length > 0 ? `${eniId} (${parts.join(', ')})` : eniId;
+    }
+
 
     extractNetworkInterfaces(data) {
         if (!data) {
@@ -901,18 +937,26 @@ class SecurityGroupVisualizer {
 
         // Handle edge click to show rule details
         this.network.on('click', (params) => {
-            if (params.edges.length > 0) {
+            // Prioritize nodes over edges - if a node is clicked, show node details even if edges are also detected
+            if (params.nodes.length > 0) {
+                // Node clicked - show node details
+                const nodeId = params.nodes[0];
+                // Look up node by id property (not array index)
+                const node = this.nodes.find(n => n.id === nodeId);
+                if (node && node.sgId) {
+                    this.showNodeDetails(node);
+                    this.hideEdgeDetails();
+                } else {
+                    this.hideNodeDetails();
+                }
+            } else if (params.edges.length > 0) {
                 const edgeId = params.edges[0];
                 this.showEdgeDetails(edgeId);
+                this.hideNodeDetails();
             } else {
+                // Click outside - hide all details
                 this.hideEdgeDetails();
-            }
-        });
-
-        // Handle click outside to hide details
-        this.network.on('click', (params) => {
-            if (params.nodes.length === 0 && params.edges.length === 0) {
-                this.hideEdgeDetails();
+                this.hideNodeDetails();
             }
         });
     }
@@ -955,6 +999,138 @@ class SecurityGroupVisualizer {
     hideEdgeDetails() {
         const panel = document.getElementById('details-panel');
         panel.classList.remove('visible');
+    }
+
+    showNodeDetails(node) {
+        const panel = document.getElementById('node-details-panel');
+        const content = document.getElementById('node-details-content');
+        if (!panel || !content) return;
+
+        const sg = node.sgData;
+        let html = '';
+
+        // Security Group Info
+        html += `<div class="detail-section">
+            <h4>Security Group Information</h4>
+            <div class="detail-item">
+                <span class="detail-label">ID:</span>
+                <span class="detail-value">${sg.GroupId || 'N/A'}</span>
+            </div>
+            <div class="detail-item">
+                <span class="detail-label">Name:</span>
+                <span class="detail-value">${sg.GroupName || 'N/A'}</span>
+            </div>
+            <div class="detail-item">
+                <span class="detail-label">VPC:</span>
+                <span class="detail-value">${sg.VpcId || 'default'}</span>
+            </div>
+            <div class="detail-item">
+                <span class="detail-label">Description:</span>
+                <span class="detail-value">${sg.Description || 'N/A'}</span>
+            </div>
+        </div>`;
+
+        // Network Interfaces
+        if (this.data.networkInterfaces) {
+            const enis = this.findAllEnisForSecurityGroup(sg.GroupId);
+            if (enis.length > 0) {
+                html += `<div class="detail-section">
+                    <h4>Network Interfaces (${enis.length})</h4>
+                    <ul class="eni-list">`;
+                
+                enis.forEach(eni => {
+                    html += `<li class="eni-item">`;
+                    html += `<div class="eni-id">${eni.NetworkInterfaceId || 'N/A'}</div>`;
+                    
+                    if (eni.PrivateIpAddress) {
+                        html += `<div class="eni-detail">IP: ${eni.PrivateIpAddress}</div>`;
+                    }
+                    
+                    if (eni.Attachment && eni.Attachment.InstanceId) {
+                        const instance = this.findInstance(eni.Attachment.InstanceId);
+                        if (instance) {
+                            let instanceInfo = `Instance: ${eni.Attachment.InstanceId}`;
+                            if (instance.Tags) {
+                                const nameTag = instance.Tags.find(t => t.Key === 'Name');
+                                if (nameTag) {
+                                    instanceInfo = `Instance: ${nameTag.Value} (${eni.Attachment.InstanceId})`;
+                                }
+                            }
+                            html += `<div class="eni-detail">${instanceInfo}</div>`;
+                        } else {
+                            html += `<div class="eni-detail">Instance: ${eni.Attachment.InstanceId}</div>`;
+                        }
+                    }
+                    
+                    if (eni.Description) {
+                        html += `<div class="eni-detail">Description: ${eni.Description}</div>`;
+                    }
+                    
+                    html += `</li>`;
+                });
+                
+                html += `</ul></div>`;
+            } else {
+                html += `<div class="detail-section">
+                    <h4>Network Interfaces</h4>
+                    <div class="detail-item">No network interfaces found</div>
+                </div>`;
+            }
+        }
+
+        content.innerHTML = html;
+        panel.classList.add('visible');
+        
+        // Add class to visualization container to adjust network height
+        const visualization = document.querySelector('.visualization');
+        if (visualization) {
+            visualization.classList.add('node-details-visible');
+        }
+
+        // Setup toggle button and header click
+        const toggle = document.getElementById('node-details-toggle');
+        const header = document.getElementById('node-details-header');
+        if (toggle) {
+            toggle.textContent = '−';
+            toggle.onclick = (e) => {
+                e.stopPropagation();
+                this.toggleNodeDetails();
+            };
+        }
+        if (header) {
+            header.onclick = () => this.toggleNodeDetails();
+        }
+    }
+
+    hideNodeDetails() {
+        const panel = document.getElementById('node-details-panel');
+        if (panel) {
+            panel.classList.remove('visible');
+        }
+        
+        // Remove class from visualization container
+        const visualization = document.querySelector('.visualization');
+        if (visualization) {
+            visualization.classList.remove('node-details-visible');
+        }
+    }
+
+    toggleNodeDetails() {
+        const panel = document.getElementById('node-details-panel');
+        const toggle = document.getElementById('node-details-toggle');
+        const content = document.getElementById('node-details-content');
+        
+        if (!panel || !toggle || !content) return;
+
+        if (panel.classList.contains('collapsed')) {
+            panel.classList.remove('collapsed');
+            content.style.display = 'block';
+            toggle.textContent = '−';
+        } else {
+            panel.classList.add('collapsed');
+            content.style.display = 'none';
+            toggle.textContent = '+';
+        }
     }
 }
 
