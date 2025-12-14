@@ -1831,15 +1831,14 @@ class SecurityGroupVisualizer {
                 borderWidth: 2,
                 shadow: true,
                 chosen: {
-                    node: function(values, id, selected, hovering) {
-                        // Get the node to access its group
-                        const node = data.nodes.get(id);
+                    node: (values, id) => {
+                        // Preserve original background color to prevent blue highlight
+                        const node = this.nodes.find(n => n.id === id);
                         if (!node) return {};
                         
                         const groupConfig = groups[node.group];
                         const originalBg = groupConfig?.color?.background;
                         
-                        // Always preserve the original background color
                         if (originalBg !== undefined) {
                             return {
                                 color: {
