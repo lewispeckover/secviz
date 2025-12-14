@@ -24,6 +24,7 @@ class SecurityGroupVisualizer {
         this.setupFileInputs();
         this.setupVisualizeButton();
         this.updateStatus();
+        this.clearVisualization(); // Show initial placeholder
     }
 
     setupFileInputs() {
@@ -73,6 +74,8 @@ class SecurityGroupVisualizer {
             }
 
             this.updateStatus();
+            // Auto-visualize after each file upload
+            this.updateVisualization();
         } catch (error) {
             console.error(`Error loading ${api}:`, error);
             if (span) span.textContent = 'Click to upload JSON';
@@ -83,6 +86,8 @@ class SecurityGroupVisualizer {
             fileInput.classList.remove('has-file');
             this.data[api] = null;
             this.updateStatus();
+            // Update visualization even on error (to reflect removed data)
+            this.updateVisualization();
         }
     }
 
@@ -107,24 +112,41 @@ class SecurityGroupVisualizer {
             `;
         }).join('');
 
-        // Enable visualize button if security groups are loaded
+        // Keep visualize button enabled for manual refresh if needed
         const btn = document.getElementById('visualize-btn');
-        btn.disabled = this.data.securityGroups === null;
+        btn.disabled = false;
+    }
+
+    updateVisualization() {
+        // Auto-update visualization when data changes
+        try {
+            if (this.data.securityGroups) {
+                this.buildGraph();
+                this.renderGraph();
+            } else {
+                // Clear visualization if no security groups yet
+                this.clearVisualization();
+            }
+        } catch (error) {
+            console.error('Visualization error:', error);
+            // Don't show alert for auto-updates, just log
+        }
     }
 
     visualize() {
-        if (!this.data.securityGroups) {
-            alert('Security Groups data is required');
-            return;
-        }
+        // Manual visualization trigger (from button)
+        this.updateVisualization();
+    }
 
-        try {
-            this.buildGraph();
-            this.renderGraph();
-        } catch (error) {
-            console.error('Visualization error:', error);
-            alert(`Error creating visualization: ${error.message}`);
+    clearVisualization() {
+        const container = document.getElementById('network');
+        if (container) {
+            container.innerHTML = '<div style="display: flex; align-items: center; justify-content: center; height: 100%; color: #666; font-size: 14px;">Upload Security Groups JSON to begin visualization</div>';
         }
+        this.network = null;
+        this.nodes = [];
+        this.edges = [];
+        this.edgeRules.clear();
     }
 
     buildGraph() {
@@ -133,12 +155,22 @@ class SecurityGroupVisualizer {
         this.edgeRules.clear();
         this._cachedEnis = null; // Clear cache for new graph build
 
+        // Handle case where security groups aren't loaded yet
+        if (!this.data.securityGroups) {
+            return;
+        }
+
         const sgData = this.data.securityGroups;
         const prefixLists = this.parsePrefixLists();
         const sgMap = new Map(); // sg-id -> node index
 
         // Extract Security Groups from API response
         const securityGroups = this.extractSecurityGroups(sgData);
+        
+        // If no security groups found, return early
+        if (!securityGroups || securityGroups.length === 0) {
+            return;
+        }
 
         // Create nodes for each Security Group
         securityGroups.forEach((sg, index) => {
@@ -380,6 +412,23 @@ class SecurityGroupVisualizer {
     renderGraph() {
         const container = document.getElementById('network');
         
+        // Clear any placeholder message
+        if (container && container.firstChild && container.firstChild.tagName === 'DIV') {
+            container.innerHTML = '';
+        }
+        
+        // If no nodes to display, show message
+        if (this.nodes.length === 0) {
+            if (container) {
+                container.innerHTML = '<div style="display: flex; align-items: center; justify-content: center; height: 100%; color: #666; font-size: 14px;">No security groups found in uploaded data</div>';
+            }
+            if (this.network) {
+                this.network.destroy();
+                this.network = null;
+            }
+            return;
+        }
+        
         const groups = {
             securityGroup: {
                 color: { background: '#4A90E2', border: '#2E5C8A' },
@@ -450,6 +499,11 @@ class SecurityGroupVisualizer {
             nodes: new vis.DataSet(this.nodes),
             edges: new vis.DataSet(this.edges)
         };
+
+        // Destroy existing network if it exists (for clean updates)
+        if (this.network) {
+            this.network.destroy();
+        }
 
         this.network = new vis.Network(container, data, options);
 
