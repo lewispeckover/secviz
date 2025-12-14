@@ -17,6 +17,8 @@ class SecurityGroupVisualizer {
         this.edgeRules = new Map(); // Map edge ID to rule details
         this._cachedEnis = null; // Cache for extracted network interfaces
         this.selectedVpcId = ''; // Selected VPC ID for filtering
+        this.sidebarCollapsed = false;
+        this.allFilesUploadedOnce = false; // Track if all files have been uploaded at least once
 
         this.init();
     }
@@ -24,6 +26,7 @@ class SecurityGroupVisualizer {
     init() {
         this.setupFileInputs();
         this.setupVpcFilter();
+        this.setupSidebarToggle();
         this.updateStatus();
         this.clearVisualization(); // Show initial placeholder
     }
@@ -32,6 +35,21 @@ class SecurityGroupVisualizer {
         const fileInputs = document.querySelectorAll('input[type="file"]');
         fileInputs.forEach(input => {
             input.addEventListener('change', (e) => this.handleFileUpload(e));
+            
+            // Add click handler to the wrapper div to forward clicks to the input
+            const wrapper = input.closest('.file-input-wrapper');
+            const fileInputDiv = wrapper ? wrapper.querySelector('.file-input') : null;
+            if (wrapper && fileInputDiv) {
+                fileInputDiv.addEventListener('click', (e) => {
+                    // Don't trigger if clicking directly on the input itself
+                    if (e.target !== input) {
+                        // Reset input value to allow selecting the same file again
+                        input.value = '';
+                        // Trigger click on the input
+                        input.click();
+                    }
+                });
+            }
         });
     }
 
@@ -41,6 +59,32 @@ class SecurityGroupVisualizer {
             this.selectedVpcId = e.target.value;
             this.updateVisualization();
         });
+    }
+
+    setupSidebarToggle() {
+        const toggle = document.getElementById('sidebar-toggle');
+        const sidebar = document.querySelector('.sidebar');
+        
+        toggle.addEventListener('click', () => {
+            this.sidebarCollapsed = !this.sidebarCollapsed;
+            this.updateSidebarState();
+        });
+    }
+
+    updateSidebarState() {
+        const sidebar = document.querySelector('.sidebar');
+        const toggle = document.getElementById('sidebar-toggle');
+        const toggleIcon = toggle.querySelector('svg path');
+        
+        if (this.sidebarCollapsed) {
+            sidebar.classList.add('collapsed');
+            // Rotate arrow to point right
+            toggleIcon.setAttribute('d', 'M15 18l-6-6 6-6');
+        } else {
+            sidebar.classList.remove('collapsed');
+            // Rotate arrow to point left
+            toggleIcon.setAttribute('d', 'M9 18l6-6-6-6');
+        }
     }
 
     getFilenameElementId(api) {
@@ -60,9 +104,10 @@ class SecurityGroupVisualizer {
         if (!file) return;
 
         const api = event.target.dataset.api;
-        const fileInput = event.target.closest('.file-input');
+        const wrapper = event.target.closest('.file-input-wrapper');
+        const fileInput = wrapper ? wrapper.querySelector('.file-input') : null;
         const filenameDiv = document.getElementById(this.getFilenameElementId(api));
-        const span = fileInput.querySelector('span');
+        const span = fileInput ? fileInput.querySelector('span') : null;
 
         try {
             const text = await file.text();
@@ -71,6 +116,8 @@ class SecurityGroupVisualizer {
             this.data[api] = json;
 
             fileInput.classList.add('has-file');
+            const wrapper = fileInput.closest('.file-input-wrapper');
+            if (wrapper) wrapper.classList.add('has-file');
             if (span) span.textContent = file.name;
             if (filenameDiv) {
                 filenameDiv.textContent = `Loaded: ${file.name}`;
@@ -78,8 +125,8 @@ class SecurityGroupVisualizer {
             }
 
             this.updateStatus();
-            // Update VPC dropdown if VPCs were uploaded
-            if (api === 'vpcs') {
+            // Update VPC dropdown if Security Groups or VPCs were uploaded
+            if (api === 'securityGroups' || api === 'vpcs') {
                 this.updateVpcDropdown();
             }
             // Auto-visualize after each file upload
@@ -92,10 +139,12 @@ class SecurityGroupVisualizer {
                 filenameDiv.style.color = '#dc3545';
             }
             fileInput.classList.remove('has-file');
+            const wrapper = fileInput.closest('.file-input-wrapper');
+            if (wrapper) wrapper.classList.remove('has-file');
             this.data[api] = null;
             this.updateStatus();
-            // Update VPC dropdown if VPCs were removed
-            if (api === 'vpcs') {
+            // Update VPC dropdown if Security Groups or VPCs were removed
+            if (api === 'securityGroups' || api === 'vpcs') {
                 this.updateVpcDropdown();
             }
             // Update visualization even on error (to reflect removed data)
@@ -124,37 +173,65 @@ class SecurityGroupVisualizer {
             `;
         }).join('');
 
+        // Check if all files are uploaded for the first time
+        const allLoaded = required.every(item => this.data[item.key] !== null);
+        if (allLoaded && !this.allFilesUploadedOnce) {
+            this.allFilesUploadedOnce = true;
+            // Auto-collapse sidebar
+            this.sidebarCollapsed = true;
+            this.updateSidebarState();
+        }
     }
 
     updateVpcDropdown() {
         const vpcSelect = document.getElementById('vpc-select');
         const currentValue = vpcSelect.value;
         
-        // Clear existing options except "All VPCs"
-        vpcSelect.innerHTML = '<option value="">All VPCs</option>';
+        // Clear existing options
+        vpcSelect.innerHTML = '';
         
-        if (!this.data.vpcs) {
-            // If no VPC data, reset selection
-            if (this.selectedVpcId && currentValue === this.selectedVpcId) {
-                this.selectedVpcId = '';
-            }
+        // Try to get VPCs from VPCs API first (has names and CIDR info)
+        let vpcs = [];
+        let vpcIdToName = new Map();
+        
+        if (this.data.vpcs) {
+            const vpcsFromApi = this.extractVpcs(this.data.vpcs);
+            vpcsFromApi.forEach(vpc => {
+                vpcs.push({ VpcId: vpc.VpcId });
+                // Store VPC name if available
+                if (vpc.Tags) {
+                    const nameTag = vpc.Tags.find(t => t.Key === 'Name');
+                    if (nameTag) {
+                        vpcIdToName.set(vpc.VpcId, nameTag.Value);
+                    }
+                }
+            });
+        }
+        
+        // If no VPCs from API, extract from Security Groups
+        if (vpcs.length === 0 && this.data.securityGroups) {
+            const securityGroups = this.extractSecurityGroups(this.data.securityGroups);
+            const uniqueVpcIds = new Set();
+            securityGroups.forEach(sg => {
+                if (sg.VpcId) {
+                    uniqueVpcIds.add(sg.VpcId);
+                }
+            });
+            vpcs = Array.from(uniqueVpcIds).map(vpcId => ({ VpcId: vpcId }));
+        }
+        
+        if (vpcs.length === 0) {
+            this.selectedVpcId = '';
             return;
         }
         
-        const vpcs = this.extractVpcs(this.data.vpcs);
+        // Populate dropdown
         vpcs.forEach(vpc => {
             const option = document.createElement('option');
             option.value = vpc.VpcId;
             
-            // Try to get VPC name from tags
-            let vpcName = '';
-            if (vpc.Tags) {
-                const nameTag = vpc.Tags.find(t => t.Key === 'Name');
-                if (nameTag) {
-                    vpcName = nameTag.Value;
-                }
-            }
-            
+            // Use stored name if available, otherwise just VPC ID
+            const vpcName = vpcIdToName.get(vpc.VpcId);
             const label = vpcName 
                 ? `${vpcName} (${vpc.VpcId})`
                 : vpc.VpcId;
@@ -162,13 +239,17 @@ class SecurityGroupVisualizer {
             vpcSelect.appendChild(option);
         });
         
-        // Restore selection if it still exists
+        // Restore selection if it still exists, otherwise default to first VPC
         if (currentValue && vpcs.some(v => v.VpcId === currentValue)) {
             vpcSelect.value = currentValue;
             this.selectedVpcId = currentValue;
         } else {
-            // Selection no longer valid, reset
-            this.selectedVpcId = '';
+            // Default to first VPC
+            const firstVpcId = vpcs[0].VpcId;
+            vpcSelect.value = firstVpcId;
+            this.selectedVpcId = firstVpcId;
+            // Trigger visualization update
+            this.updateVisualization();
         }
     }
 
@@ -215,22 +296,28 @@ class SecurityGroupVisualizer {
         const prefixLists = this.parsePrefixLists();
         const vpcCidrs = this.parseVpcCidrs(); // Map VPC ID -> array of CIDR blocks
         
-        // Get CIDR blocks for the selected VPC (or all VPCs if none selected)
+        // Get CIDR blocks for the selected VPC
         let allVpcCidrBlocks = [];
         if (this.selectedVpcId && vpcCidrs.has(this.selectedVpcId)) {
             allVpcCidrBlocks = vpcCidrs.get(this.selectedVpcId);
-        } else {
-            allVpcCidrBlocks = Array.from(vpcCidrs.values()).flat();
+        } else if (!this.selectedVpcId) {
+            // No VPC selected, can't proceed
+            return;
         }
+        // If VPC is selected but CIDR data not available yet, continue with empty CIDR blocks
+        // (internal/external coloring won't work, but visualization will)
         
         const sgMap = new Map(); // sg-id -> node index
 
         // Extract Security Groups from API response
         let securityGroups = this.extractSecurityGroups(sgData);
         
-        // Filter by selected VPC if one is selected
+        // Filter by selected VPC (always required now, no "All VPCs" option)
         if (this.selectedVpcId) {
             securityGroups = securityGroups.filter(sg => sg.VpcId === this.selectedVpcId);
+        } else {
+            // If no VPC selected yet, don't show anything (wait for VPC selection)
+            return;
         }
         
         // If no security groups found, return early

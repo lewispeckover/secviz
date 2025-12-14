@@ -45,26 +45,96 @@
         }
 
         .main-content {
-            display: grid;
-            grid-template-columns: 350px 1fr;
-            gap: 20px;
+            display: flex;
+            gap: 0;
             height: calc(100vh - 180px);
+            position: relative;
         }
 
         .sidebar {
             background: white;
-            border-radius: 8px;
+            border-radius: 8px 0 0 8px;
             padding: 20px;
             box-shadow: 0 2px 4px rgba(0,0,0,0.1);
             overflow-y: auto;
+            transition: width 0.3s ease, padding 0.3s ease, opacity 0.3s ease, min-width 0.3s ease;
+            width: 350px;
+            min-width: 350px;
+            opacity: 1;
+            flex-shrink: 0;
+        }
+
+        .sidebar.collapsed {
+            width: 0;
+            min-width: 0;
+            padding: 0;
+            opacity: 0;
+            overflow: hidden;
+        }
+
+        .sidebar-toggle {
+            width: 30px;
+            background: #232f3e;
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            border-radius: 0;
+            box-shadow: 2px 2px 4px rgba(0,0,0,0.1);
+            transition: background 0.2s;
+            z-index: 10;
+            position: relative;
+        }
+
+        .sidebar-toggle:hover {
+            background: #ff9900;
+        }
+
+        .sidebar-toggle svg {
+            width: 16px;
+            height: 16px;
+            flex-shrink: 0;
         }
 
         .visualization {
             background: white;
-            border-radius: 8px;
+            border-radius: 0 8px 8px 0;
             box-shadow: 0 2px 4px rgba(0,0,0,0.1);
             position: relative;
             overflow: hidden;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .visualization-header {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            z-index: 100;
+            background: white;
+            padding: 8px 12px;
+            border-radius: 4px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .visualization-header label {
+            font-size: 12px;
+            font-weight: 500;
+            color: #555;
+        }
+
+        .visualization-header select {
+            padding: 6px 8px;
+            border: 2px solid #ccc;
+            border-radius: 4px;
+            background: #fafafa;
+            font-size: 12px;
+            cursor: pointer;
+            min-width: 200px;
         }
 
         .section {
@@ -94,35 +164,75 @@
 
         .file-input-wrapper {
             position: relative;
-        }
-
-        .file-input {
-            width: 100%;
-            padding: 8px;
+            cursor: pointer;
             border: 2px dashed #ccc;
             border-radius: 4px;
             background: #fafafa;
-            font-size: 12px;
-            cursor: pointer;
             transition: all 0.2s;
+            user-select: none;
         }
-
-        .file-input:hover {
+        
+        .file-input-wrapper:hover {
             border-color: #ff9900;
             background: #fff8f0;
         }
-
-        .file-input.has-file {
+        
+        .file-input-wrapper.has-file {
             border-color: #28a745;
             background: #f0fff4;
         }
 
-        .file-input input[type="file"] {
+        .file-input {
+            width: 100%;
+            padding: 0;
+            border: none;
+            border-radius: 0;
+            background: transparent;
+            font-size: 12px;
+            cursor: pointer;
+            position: relative;
+            box-sizing: border-box;
+            min-height: 35px;
+            pointer-events: none;
+        }
+        
+        .file-input span {
+            display: block;
+            padding: 8px;
+            pointer-events: none;
+        }
+
+        .file-input-wrapper input[type="file"] {
             position: absolute;
             opacity: 0;
-            width: 100%;
-            height: 100%;
+            top: -2px;
+            left: -2px;
+            right: -2px;
+            bottom: -2px;
             cursor: pointer;
+            z-index: 1;
+            margin: 0;
+            padding: 0;
+        }
+        
+        .file-input-wrapper input[type="file"]::-webkit-file-upload-button {
+            cursor: pointer;
+            visibility: hidden;
+            width: 0;
+            height: 0;
+            padding: 0;
+            margin: 0;
+            border: none;
+        }
+        
+        .file-input-wrapper input[type="file"]::file-selector-button {
+            cursor: pointer;
+            visibility: hidden;
+            width: 0;
+            height: 0;
+            padding: 0;
+            margin: 0;
+            border: none;
         }
 
         .file-name {
@@ -267,8 +377,8 @@
                     <div class="file-input-group">
                         <label>ec2:DescribeSecurityGroups</label>
                         <div class="file-input-wrapper">
+                            <input type="file" accept=".json" data-api="securityGroups">
                             <div class="file-input" id="sg-input">
-                                <input type="file" accept=".json" data-api="securityGroups">
                                 <span>Click to upload JSON</span>
                             </div>
                         </div>
@@ -278,8 +388,8 @@
                     <div class="file-input-group">
                         <label>ec2:DescribeNetworkInterfaces</label>
                         <div class="file-input-wrapper">
+                            <input type="file" accept=".json" data-api="networkInterfaces">
                             <div class="file-input" id="eni-input">
-                                <input type="file" accept=".json" data-api="networkInterfaces">
                                 <span>Click to upload JSON</span>
                             </div>
                         </div>
@@ -289,8 +399,8 @@
                     <div class="file-input-group">
                         <label>ec2:DescribeInstances</label>
                         <div class="file-input-wrapper">
+                            <input type="file" accept=".json" data-api="instances">
                             <div class="file-input" id="instances-input">
-                                <input type="file" accept=".json" data-api="instances">
                                 <span>Click to upload JSON</span>
                             </div>
                         </div>
@@ -300,8 +410,8 @@
                     <div class="file-input-group">
                         <label>ec2:DescribePrefixLists</label>
                         <div class="file-input-wrapper">
+                            <input type="file" accept=".json" data-api="prefixLists">
                             <div class="file-input" id="prefix-input">
-                                <input type="file" accept=".json" data-api="prefixLists">
                                 <span>Click to upload JSON</span>
                             </div>
                         </div>
@@ -311,22 +421,12 @@
                     <div class="file-input-group">
                         <label>ec2:DescribeVpcs</label>
                         <div class="file-input-wrapper">
+                            <input type="file" accept=".json" data-api="vpcs">
                             <div class="file-input" id="vpcs-input">
-                                <input type="file" accept=".json" data-api="vpcs">
                                 <span>Click to upload JSON</span>
                             </div>
                         </div>
                         <div class="file-name" id="vpcs-filename"></div>
-                    </div>
-                </div>
-
-                <div class="section">
-                    <div class="section-title">VPC Filter</div>
-                    <div class="file-input-group">
-                        <label>Select VPC</label>
-                        <select id="vpc-select" class="file-input" style="padding: 8px; border: 2px solid #ccc; border-radius: 4px; background: #fafafa; font-size: 12px; width: 100%; cursor: pointer;">
-                            <option value="">All VPCs</option>
-                        </select>
                     </div>
                 </div>
 
@@ -336,7 +436,19 @@
                 </div>
             </div>
 
+            <div class="sidebar-toggle" id="sidebar-toggle" title="Toggle sidebar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 18l6-6-6-6"/>
+                </svg>
+            </div>
+
             <div class="visualization">
+                <div class="visualization-header">
+                    <label>VPC Filter:</label>
+                    <select id="vpc-select">
+                        <option value="">All VPCs</option>
+                    </select>
+                </div>
                 <div id="network"></div>
                 <div class="details-panel" id="details-panel">
                     <h3>Rule Details</h3>
