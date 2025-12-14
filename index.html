@@ -503,66 +503,23 @@
         <div class="main-content">
             <div class="sidebar">
                 <div class="section">
-                    <div class="section-title">Required Inputs</div>
+                    <div class="section-title">Upload AWS API JSON Files</div>
                     <div class="info">
-                        Upload raw AWS API JSON responses. All pagination must be resolved.
+                        Upload one or more files. The app will automatically detect each file type.
                     </div>
                     
                     <div class="file-input-group">
-                        <label>ec2:DescribeSecurityGroups</label>
+                        <label>Upload Files</label>
                         <div class="file-input-wrapper">
-                            <input type="file" accept=".json" data-api="securityGroups">
-                            <div class="file-input" id="sg-input">
-                                <span>Click to upload JSON</span>
+                            <input type="file" accept=".json" multiple id="file-upload-input">
+                            <div class="file-input" id="file-upload">
+                                <span>Click to upload JSON files</span>
                             </div>
                         </div>
-                        <div class="file-name" id="sg-filename"></div>
-                    </div>
-
-                    <div class="file-input-group">
-                        <label>ec2:DescribeNetworkInterfaces</label>
-                        <div class="file-input-wrapper">
-                            <input type="file" accept=".json" data-api="networkInterfaces">
-                            <div class="file-input" id="eni-input">
-                                <span>Click to upload JSON</span>
-                            </div>
-                        </div>
-                        <div class="file-name" id="eni-filename"></div>
-                    </div>
-
-                    <div class="file-input-group">
-                        <label>ec2:DescribeInstances</label>
-                        <div class="file-input-wrapper">
-                            <input type="file" accept=".json" data-api="instances">
-                            <div class="file-input" id="instances-input">
-                                <span>Click to upload JSON</span>
-                            </div>
-                        </div>
-                        <div class="file-name" id="instances-filename"></div>
-                    </div>
-
-                    <div class="file-input-group">
-                        <label>ec2:DescribePrefixLists</label>
-                        <div class="file-input-wrapper">
-                            <input type="file" accept=".json" data-api="prefixLists">
-                            <div class="file-input" id="prefix-input">
-                                <span>Click to upload JSON</span>
-                            </div>
-                        </div>
-                        <div class="file-name" id="prefix-filename"></div>
-                    </div>
-
-                    <div class="file-input-group">
-                        <label>ec2:DescribeVpcs</label>
-                        <div class="file-input-wrapper">
-                            <input type="file" accept=".json" data-api="vpcs">
-                            <div class="file-input" id="vpcs-input">
-                                <span>Click to upload JSON</span>
-                            </div>
-                        </div>
-                        <div class="file-name" id="vpcs-filename"></div>
+                        <div class="file-name" id="upload-status"></div>
                     </div>
                 </div>
+
 
                 <div class="section">
                     <div class="section-title">Status</div>

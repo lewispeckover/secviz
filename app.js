@@ -24,33 +24,30 @@ class SecurityGroupVisualizer {
     }
 
     init() {
-        this.setupFileInputs();
+        this.setupFileUpload();
         this.setupVpcFilter();
         this.setupSidebarToggle();
         this.updateStatus();
         this.clearVisualization(); // Show initial placeholder
     }
 
-    setupFileInputs() {
-        const fileInputs = document.querySelectorAll('input[type="file"]');
-        fileInputs.forEach(input => {
-            input.addEventListener('change', (e) => this.handleFileUpload(e));
-            
-            // Add click handler to the wrapper div to forward clicks to the input
-            const wrapper = input.closest('.file-input-wrapper');
-            const fileInputDiv = wrapper ? wrapper.querySelector('.file-input') : null;
-            if (wrapper && fileInputDiv) {
-                fileInputDiv.addEventListener('click', (e) => {
-                    // Don't trigger if clicking directly on the input itself
-                    if (e.target !== input) {
-                        // Reset input value to allow selecting the same file again
-                        input.value = '';
-                        // Trigger click on the input
-                        input.click();
-                    }
-                });
-            }
-        });
+    setupFileUpload() {
+        const fileInput = document.getElementById('file-upload-input');
+        if (!fileInput) return;
+
+        fileInput.addEventListener('change', (e) => this.handleMultiFileUpload(e));
+        
+        // Add click handler to the wrapper div
+        const wrapper = fileInput.closest('.file-input-wrapper');
+        const fileInputDiv = wrapper ? wrapper.querySelector('.file-input') : null;
+        if (wrapper && fileInputDiv) {
+            fileInputDiv.addEventListener('click', (e) => {
+                if (e.target !== fileInput) {
+                    fileInput.value = '';
+                    fileInput.click();
+                }
+            });
+        }
     }
 
     setupVpcFilter() {
@@ -87,69 +84,155 @@ class SecurityGroupVisualizer {
         }
     }
 
-    getFilenameElementId(api) {
-        // Map API keys to HTML element IDs
-        const idMap = {
-            'securityGroups': 'sg-filename',
-            'networkInterfaces': 'eni-filename',
-            'instances': 'instances-filename',
-            'prefixLists': 'prefix-filename',
-            'vpcs': 'vpcs-filename'
-        };
-        return idMap[api] || `${api}-filename`;
+    detectApiType(json) {
+        // Check for SecurityGroups
+        if (json.SecurityGroups && Array.isArray(json.SecurityGroups)) {
+            // Verify it's actually security groups (has GroupId)
+            if (json.SecurityGroups.length > 0 && json.SecurityGroups[0].GroupId) {
+                return 'securityGroups';
+            }
+        }
+        if (Array.isArray(json) && json.length > 0 && json[0].GroupId && json[0].IpPermissions) {
+            return 'securityGroups';
+        }
+        
+        // Check for NetworkInterfaces
+        if (json.NetworkInterfaces && Array.isArray(json.NetworkInterfaces)) {
+            if (json.NetworkInterfaces.length > 0 && json.NetworkInterfaces[0].NetworkInterfaceId) {
+                return 'networkInterfaces';
+            }
+        }
+        if (Array.isArray(json) && json.length > 0 && json[0].NetworkInterfaceId) {
+            return 'networkInterfaces';
+        }
+        
+        // Check for Instances (nested in Reservations)
+        if (json.Reservations && Array.isArray(json.Reservations)) {
+            if (json.Reservations.length > 0 && 
+                json.Reservations[0].Instances && 
+                Array.isArray(json.Reservations[0].Instances) &&
+                json.Reservations[0].Instances.length > 0 &&
+                json.Reservations[0].Instances[0].InstanceId) {
+                return 'instances';
+            }
+        }
+        if (Array.isArray(json) && json.length > 0 && json[0].InstanceId && json[0].State) {
+            return 'instances';
+        }
+        
+        // Check for PrefixLists
+        if (json.PrefixLists && Array.isArray(json.PrefixLists)) {
+            if (json.PrefixLists.length > 0 && json.PrefixLists[0].PrefixListId) {
+                return 'prefixLists';
+            }
+        }
+        if (Array.isArray(json) && json.length > 0 && json[0].PrefixListId) {
+            return 'prefixLists';
+        }
+        
+        // Check for VPCs
+        if (json.Vpcs && Array.isArray(json.Vpcs)) {
+            if (json.Vpcs.length > 0 && json.Vpcs[0].VpcId) {
+                return 'vpcs';
+            }
+        }
+        if (Array.isArray(json) && json.length > 0 && json[0].VpcId && json[0].CidrBlock) {
+            return 'vpcs';
+        }
+        
+        return null; // Unknown type
     }
 
-    async handleFileUpload(event) {
-        const file = event.target.files[0];
-        if (!file) return;
-
-        const api = event.target.dataset.api;
-        const wrapper = event.target.closest('.file-input-wrapper');
-        const fileInput = wrapper ? wrapper.querySelector('.file-input') : null;
-        const filenameDiv = document.getElementById(this.getFilenameElementId(api));
-        const span = fileInput ? fileInput.querySelector('span') : null;
-
-        try {
-            const text = await file.text();
-            const json = JSON.parse(text);
-            
-            this.data[api] = json;
-
-            fileInput.classList.add('has-file');
-            const wrapper = fileInput.closest('.file-input-wrapper');
-            if (wrapper) wrapper.classList.add('has-file');
-            if (span) span.textContent = file.name;
-            if (filenameDiv) {
-                filenameDiv.textContent = `Loaded: ${file.name}`;
-                filenameDiv.style.color = '#28a745';
+    async handleMultiFileUpload(event) {
+        const files = Array.from(event.target.files);
+        if (files.length === 0) return;
+        
+        const statusDiv = document.getElementById('upload-status');
+        const results = [];
+        const apiTypeNames = {
+            'securityGroups': 'Security Groups',
+            'networkInterfaces': 'Network Interfaces',
+            'instances': 'Instances',
+            'prefixLists': 'Prefix Lists',
+            'vpcs': 'VPCs'
+        };
+        
+        // Store file names for each API type
+        const loadedFiles = {};
+        
+        for (const file of files) {
+            try {
+                const text = await file.text();
+                const json = JSON.parse(text);
+                const apiType = this.detectApiType(json);
+                
+                if (!apiType) {
+                    results.push({
+                        file: file.name,
+                        success: false,
+                        error: 'Could not detect API type'
+                    });
+                    continue;
+                }
+                
+                // Check if this API type already has data
+                if (this.data[apiType]) {
+                    results.push({
+                        file: file.name,
+                        success: false,
+                        error: `${apiTypeNames[apiType]} already loaded`,
+                        apiType: apiType
+                    });
+                    continue;
+                }
+                
+                this.data[apiType] = json;
+                if (!loadedFiles[apiType]) {
+                    loadedFiles[apiType] = [];
+                }
+                loadedFiles[apiType].push(file.name);
+                results.push({
+                    file: file.name,
+                    success: true,
+                    apiType: apiType
+                });
+                
+            } catch (error) {
+                results.push({
+                    file: file.name,
+                    success: false,
+                    error: error.message
+                });
             }
-
-            this.updateStatus();
-            // Update VPC dropdown if Security Groups or VPCs were uploaded
-            if (api === 'securityGroups' || api === 'vpcs') {
-                this.updateVpcDropdown();
-            }
-            // Auto-visualize after each file upload
-            this.updateVisualization();
-        } catch (error) {
-            console.error(`Error loading ${api}:`, error);
-            if (span) span.textContent = 'Click to upload JSON';
-            if (filenameDiv) {
-                filenameDiv.textContent = `Error: ${error.message}`;
-                filenameDiv.style.color = '#dc3545';
-            }
-            fileInput.classList.remove('has-file');
-            const wrapper = fileInput.closest('.file-input-wrapper');
-            if (wrapper) wrapper.classList.remove('has-file');
-            this.data[api] = null;
-            this.updateStatus();
-            // Update VPC dropdown if Security Groups or VPCs were removed
-            if (api === 'securityGroups' || api === 'vpcs') {
-                this.updateVpcDropdown();
-            }
-            // Update visualization even on error (to reflect removed data)
-            this.updateVisualization();
         }
+        
+        // Update upload status
+        const successCount = results.filter(r => r.success).length;
+        const failedCount = results.filter(r => !r.success).length;
+        
+        if (statusDiv) {
+            let statusText = '';
+            if (successCount > 0) {
+                statusText = `✓ Loaded ${successCount} file(s)`;
+                statusDiv.style.color = '#28a745';
+            }
+            if (failedCount > 0) {
+                statusText += (statusText ? ' | ' : '') + `✗ ${failedCount} failed`;
+                if (successCount === 0) {
+                    statusDiv.style.color = '#dc3545';
+                }
+            }
+            statusDiv.textContent = statusText;
+        }
+        
+        this.updateStatus();
+        if (this.data.securityGroups || this.data.vpcs) {
+            this.updateVpcDropdown();
+        }
+        this.updateVisualization();
+        
+        // Reset the input to allow re-uploading the same files
+        event.target.value = '';
     }
 
     updateStatus() {
