@@ -1829,7 +1829,28 @@ class SecurityGroupVisualizer {
                     face: 'monospace'
                 },
                 borderWidth: 2,
-                shadow: true
+                shadow: true,
+                chosen: {
+                    node: function(values, id, selected, hovering) {
+                        // Get the node to access its group
+                        const node = data.nodes.get(id);
+                        if (!node) return {};
+                        
+                        const groupConfig = groups[node.group];
+                        const originalBg = groupConfig?.color?.background;
+                        
+                        // Always preserve the original background color
+                        if (originalBg !== undefined) {
+                            return {
+                                color: {
+                                    background: originalBg,
+                                    border: values.borderColor || groupConfig?.color?.border
+                                }
+                            };
+                        }
+                        return {};
+                    }
+                }
             },
             edges: {
                 arrows: {
@@ -1862,12 +1883,13 @@ class SecurityGroupVisualizer {
                 }
             },
             interaction: {
-                hover: true,
+                hover: true,  // Keep enabled for tooltips
                 tooltipDelay: 100,
                 zoomView: true,
                 dragView: true,
                 dragNodes: true,  // Allow dragging, but we'll prevent "sticky" clicks
-                selectConnectedEdges: false
+                selectConnectedEdges: false,
+                hoverConnectedEdges: false
             }
         };
 
@@ -2012,7 +2034,7 @@ class SecurityGroupVisualizer {
             }
         });
 
-        // Handle edge click to show rule details
+
         this.network.on('click', (params) => {
             // Prioritize nodes over edges - if a node is clicked, show node details even if edges are also detected
             if (params.nodes.length > 0) {
