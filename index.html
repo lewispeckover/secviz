@@ -2095,18 +2095,11 @@ aws elbv2 describe-load-balancers > load-balancers.json</code></pre>
                 // Update the UI
                 this.updateAnalysesList();
                 
-                // If we have analyses, show the first one or restore previous view
-                if (this.analyses.size > 0) {
-                    if (this.currentView === 'detail' && this.currentVpcId && this.analyses.has(this.currentVpcId)) {
-                        this.showDetailView(this.currentVpcId);
-                    } else {
-                        // Show the first VPC analysis
-                        const firstVpcId = Array.from(this.analyses.keys())[0];
-                        if (firstVpcId) {
-                            this.showDetailView(firstVpcId);
-                        }
-                    }
-                }
+                // When loading from CLI data, always show the list view (don't auto-open first VPC)
+                // Reset view state to list
+                this.currentView = 'list';
+                this.currentVpcId = null;
+                this.showListView();
                 
             } catch (error) {
                 console.error('Error loading CLI-injected data:', error);

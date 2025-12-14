@@ -170,9 +170,9 @@ echo -e "${GREEN}  ✓ JSON array created successfully${NC}"
 echo ""
 
 # Create temporary HTML file
-# mktemp requires X's at the end, so create .tmp first then rename
-TMP_HTML_TMP=$(mktemp /tmp/secviz-XXXXXX.tmp)
-TMP_HTML="${TMP_HTML_TMP%.tmp}.html"
+# mktemp requires X's at the very end, so create without extension then add it
+TMP_HTML_TMP=$(mktemp /tmp/secviz-XXXXXX)
+TMP_HTML="${TMP_HTML_TMP}.html"
 mv "$TMP_HTML_TMP" "$TMP_HTML"
 trap 'rm -f "$TMP_HTML"' EXIT
 
