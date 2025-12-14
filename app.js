@@ -1,6 +1,9 @@
 // AWS Security Group Visualizer
 // Stateless, offline-first SPA for visualizing Security Group ingress rules
 
+// CLI_INJECTED_DATA_PLACEHOLDER - Replace this array with your JSON data
+const CLI_INJECTED_DATA = [];
+
 class SecurityGroupVisualizer {
     constructor() {
         // Global data store (shared across all analyses)
@@ -44,6 +47,9 @@ class SecurityGroupVisualizer {
         this.setupNodeDetails();
         this.setupGraphFilters();
         this.updateAnalysesList();
+        
+        // Check for CLI-injected data
+        this.loadCliInjectedData();
         
         // Restore view state if we have saved data
         if (this.analyses.size > 0) {
@@ -794,6 +800,73 @@ class SecurityGroupVisualizer {
         // Close modal and clear staged files
         this.hideUploadModal();
         this.updateAnalysesList();
+    }
+
+    loadCliInjectedData() {
+        // Check if CLI_INJECTED_DATA has been populated
+        if (!CLI_INJECTED_DATA || CLI_INJECTED_DATA.length === 0) {
+            return;
+        }
+        
+        try {
+            // Process each element in the array
+            const processedData = [];
+            for (const json of CLI_INJECTED_DATA) {
+                const apiType = this.detectApiType(json);
+                if (!apiType) {
+                    console.warn('Could not detect API type for one of the array elements, skipping');
+                    continue;
+                }
+                processedData.push({
+                    apiType: apiType,
+                    json: json
+                });
+            }
+            
+            if (processedData.length === 0) {
+                console.warn('No valid API outputs found in CLI_INJECTED_DATA');
+                return;
+            }
+            
+            // Create a temporary data object with the new data merged with existing globalData
+            const newData = { ...this.globalData };
+            processedData.forEach(item => {
+                newData[item.apiType] = item.json;
+            });
+            
+            // Extract VPCs from the NEW data (before updating globalData)
+            const vpcsInNewData = this.extractVpcsFromData(newData);
+            
+            // Update globalData with the new data
+            processedData.forEach(item => {
+                this.globalData[item.apiType] = item.json;
+            });
+            
+            // Save to localStorage
+            this.saveToStorage();
+            
+            // Update analyses only for VPCs that appear in the new data
+            this.createOrUpdateAnalysesForVpcs(vpcsInNewData);
+            
+            // Update the UI
+            this.updateAnalysesList();
+            
+            // If we have analyses, show the first one or restore previous view
+            if (this.analyses.size > 0) {
+                if (this.currentView === 'detail' && this.currentVpcId && this.analyses.has(this.currentVpcId)) {
+                    this.showDetailView(this.currentVpcId);
+                } else {
+                    // Show the first VPC analysis
+                    const firstVpcId = Array.from(this.analyses.keys())[0];
+                    if (firstVpcId) {
+                        this.showDetailView(firstVpcId);
+                    }
+                }
+            }
+            
+        } catch (error) {
+            console.error('Error loading CLI-injected data:', error);
+        }
     }
 
     updateStatus() {
