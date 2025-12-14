@@ -16,13 +16,14 @@ class SecurityGroupVisualizer {
         this.edges = [];
         this.edgeRules = new Map(); // Map edge ID to rule details
         this._cachedEnis = null; // Cache for extracted network interfaces
+        this.selectedVpcId = ''; // Selected VPC ID for filtering
 
         this.init();
     }
 
     init() {
         this.setupFileInputs();
-        this.setupVisualizeButton();
+        this.setupVpcFilter();
         this.updateStatus();
         this.clearVisualization(); // Show initial placeholder
     }
@@ -34,9 +35,12 @@ class SecurityGroupVisualizer {
         });
     }
 
-    setupVisualizeButton() {
-        const btn = document.getElementById('visualize-btn');
-        btn.addEventListener('click', () => this.visualize());
+    setupVpcFilter() {
+        const vpcSelect = document.getElementById('vpc-select');
+        vpcSelect.addEventListener('change', (e) => {
+            this.selectedVpcId = e.target.value;
+            this.updateVisualization();
+        });
     }
 
     getFilenameElementId(api) {
@@ -74,6 +78,10 @@ class SecurityGroupVisualizer {
             }
 
             this.updateStatus();
+            // Update VPC dropdown if VPCs were uploaded
+            if (api === 'vpcs') {
+                this.updateVpcDropdown();
+            }
             // Auto-visualize after each file upload
             this.updateVisualization();
         } catch (error) {
@@ -86,6 +94,10 @@ class SecurityGroupVisualizer {
             fileInput.classList.remove('has-file');
             this.data[api] = null;
             this.updateStatus();
+            // Update VPC dropdown if VPCs were removed
+            if (api === 'vpcs') {
+                this.updateVpcDropdown();
+            }
             // Update visualization even on error (to reflect removed data)
             this.updateVisualization();
         }
@@ -112,9 +124,52 @@ class SecurityGroupVisualizer {
             `;
         }).join('');
 
-        // Keep visualize button enabled for manual refresh if needed
-        const btn = document.getElementById('visualize-btn');
-        btn.disabled = false;
+    }
+
+    updateVpcDropdown() {
+        const vpcSelect = document.getElementById('vpc-select');
+        const currentValue = vpcSelect.value;
+        
+        // Clear existing options except "All VPCs"
+        vpcSelect.innerHTML = '<option value="">All VPCs</option>';
+        
+        if (!this.data.vpcs) {
+            // If no VPC data, reset selection
+            if (this.selectedVpcId && currentValue === this.selectedVpcId) {
+                this.selectedVpcId = '';
+            }
+            return;
+        }
+        
+        const vpcs = this.extractVpcs(this.data.vpcs);
+        vpcs.forEach(vpc => {
+            const option = document.createElement('option');
+            option.value = vpc.VpcId;
+            
+            // Try to get VPC name from tags
+            let vpcName = '';
+            if (vpc.Tags) {
+                const nameTag = vpc.Tags.find(t => t.Key === 'Name');
+                if (nameTag) {
+                    vpcName = nameTag.Value;
+                }
+            }
+            
+            const label = vpcName 
+                ? `${vpcName} (${vpc.VpcId})`
+                : vpc.VpcId;
+            option.textContent = label;
+            vpcSelect.appendChild(option);
+        });
+        
+        // Restore selection if it still exists
+        if (currentValue && vpcs.some(v => v.VpcId === currentValue)) {
+            vpcSelect.value = currentValue;
+            this.selectedVpcId = currentValue;
+        } else {
+            // Selection no longer valid, reset
+            this.selectedVpcId = '';
+        }
     }
 
     updateVisualization() {
@@ -133,10 +188,6 @@ class SecurityGroupVisualizer {
         }
     }
 
-    visualize() {
-        // Manual visualization trigger (from button)
-        this.updateVisualization();
-    }
 
     clearVisualization() {
         const container = document.getElementById('network');
@@ -162,10 +213,25 @@ class SecurityGroupVisualizer {
 
         const sgData = this.data.securityGroups;
         const prefixLists = this.parsePrefixLists();
+        const vpcCidrs = this.parseVpcCidrs(); // Map VPC ID -> array of CIDR blocks
+        
+        // Get CIDR blocks for the selected VPC (or all VPCs if none selected)
+        let allVpcCidrBlocks = [];
+        if (this.selectedVpcId && vpcCidrs.has(this.selectedVpcId)) {
+            allVpcCidrBlocks = vpcCidrs.get(this.selectedVpcId);
+        } else {
+            allVpcCidrBlocks = Array.from(vpcCidrs.values()).flat();
+        }
+        
         const sgMap = new Map(); // sg-id -> node index
 
         // Extract Security Groups from API response
-        const securityGroups = this.extractSecurityGroups(sgData);
+        let securityGroups = this.extractSecurityGroups(sgData);
+        
+        // Filter by selected VPC if one is selected
+        if (this.selectedVpcId) {
+            securityGroups = securityGroups.filter(sg => sg.VpcId === this.selectedVpcId);
+        }
         
         // If no security groups found, return early
         if (!securityGroups || securityGroups.length === 0) {
@@ -177,11 +243,19 @@ class SecurityGroupVisualizer {
             sgMap.set(sg.GroupId, index);
             const label = this.getSecurityGroupLabel(sg);
             
+            // Check if this security group is internal-only (all ingress from within VPC)
+            // Use selected VPC's CIDR blocks if a VPC is selected, otherwise use all
+            const vpcCidrBlocksForSg = this.selectedVpcId && vpcCidrs.has(sg.VpcId)
+                ? vpcCidrs.get(sg.VpcId)
+                : (vpcCidrs.get(sg.VpcId) || []);
+            const isInternal = this.isSecurityGroupInternal(sg, securityGroups, vpcCidrBlocksForSg, prefixLists);
+            const groupType = isInternal ? 'securityGroupInternal' : 'securityGroup';
+            
             this.nodes.push({
                 id: index,
                 label: label,
-                group: 'securityGroup',
-                title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}`
+                group: groupType,
+                title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}\n${isInternal ? 'Internal-only (all ingress from within VPC)' : ''}`
             });
         });
 
@@ -203,6 +277,7 @@ class SecurityGroupVisualizer {
                         const sourceSgId = pair.GroupId || pair.GroupName;
                         const sourceIndex = sgMap.get(sourceSgId);
                         
+                        // Only create edge if source security group is in the filtered set
                         if (sourceIndex !== undefined) {
                             const edgeId = `${sourceIndex}-${sgIndex}`;
                             this.addEdge(sourceIndex, sgIndex, {
@@ -220,7 +295,7 @@ class SecurityGroupVisualizer {
                 if (permission.IpRanges && permission.IpRanges.length > 0) {
                     permission.IpRanges.forEach(range => {
                         const cidr = range.CidrIp || '0.0.0.0/0';
-                        const cidrNodeId = this.getOrCreateCidrNode(cidr);
+                        const cidrNodeId = this.getOrCreateCidrNode(cidr, allVpcCidrBlocks);
                         const edgeId = `${cidrNodeId}-${sgIndex}`;
                         
                         this.addEdge(cidrNodeId, sgIndex, {
@@ -351,20 +426,239 @@ class SecurityGroupVisualizer {
         return [];
     }
 
-    getOrCreateCidrNode(cidr) {
+    parseVpcCidrs() {
+        // Returns a Map: VPC ID -> array of CIDR blocks
+        const vpcCidrMap = new Map();
+        
+        if (!this.data.vpcs) {
+            return vpcCidrMap;
+        }
+
+        const vpcs = this.extractVpcs(this.data.vpcs);
+        vpcs.forEach(vpc => {
+            const cidrBlocks = [];
+            
+            // Main VPC CIDR block
+            if (vpc.CidrBlock) {
+                cidrBlocks.push(vpc.CidrBlock);
+            }
+            
+            // IPv6 CIDR blocks
+            if (vpc.Ipv6CidrBlockAssociationSet) {
+                vpc.Ipv6CidrBlockAssociationSet.forEach(block => {
+                    if (block.Ipv6CidrBlock) {
+                        cidrBlocks.push(block.Ipv6CidrBlock);
+                    }
+                });
+            }
+            
+            // Additional CIDR blocks
+            if (vpc.CidrBlockAssociationSet) {
+                vpc.CidrBlockAssociationSet.forEach(block => {
+                    if (block.CidrBlock) {
+                        cidrBlocks.push(block.CidrBlock);
+                    }
+                });
+            }
+            
+            if (cidrBlocks.length > 0) {
+                vpcCidrMap.set(vpc.VpcId, cidrBlocks);
+            }
+        });
+        
+        return vpcCidrMap;
+    }
+
+    extractVpcs(data) {
+        if (!data) return [];
+        if (Array.isArray(data)) return data;
+        if (data.Vpcs && Array.isArray(data.Vpcs)) {
+            return data.Vpcs;
+        }
+        return [];
+    }
+
+    isCidrContainedInVpc(cidr, vpcCidrBlocks) {
+        // Check if a CIDR block is entirely contained within any of the VPC's CIDR blocks
+        if (!vpcCidrBlocks || vpcCidrBlocks.length === 0) {
+            return false;
+        }
+        
+        // Parse the CIDR to check
+        const cidrParts = cidr.split('/');
+        if (cidrParts.length !== 2) {
+            return false; // Invalid CIDR format
+        }
+        
+        const cidrIp = cidrParts[0];
+        const cidrPrefix = parseInt(cidrParts[1], 10);
+        
+        // Check against each VPC CIDR block
+        for (const vpcCidr of vpcCidrBlocks) {
+            const vpcParts = vpcCidr.split('/');
+            if (vpcParts.length !== 2) continue;
+            
+            const vpcIp = vpcParts[0];
+            const vpcPrefix = parseInt(vpcParts[1], 10);
+            
+            // A CIDR A is contained in CIDR B if:
+            // 1. The network address of A is within B
+            // 2. The prefix length of A is >= prefix length of B (A is smaller or equal to B)
+            if (vpcPrefix <= cidrPrefix) {
+                // Check if the CIDR's network address is within the VPC CIDR
+                if (this.isIpInCidr(cidrIp, vpcCidr)) {
+                    // Also verify the entire CIDR range is within VPC
+                    // Calculate the last IP in the CIDR and check it's also in VPC
+                    const cidrLastIp = this.getLastIpInCidr(cidrIp, cidrPrefix);
+                    if (this.isIpInCidr(cidrLastIp, vpcCidr)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        
+        return false;
+    }
+
+    isIpInCidr(ip, cidr) {
+        // Check if an IP address is within a CIDR block
+        const [cidrIp, prefix] = cidr.split('/');
+        const prefixLen = parseInt(prefix, 10);
+        
+        const ipNum = this.ipToNumber(ip);
+        const cidrIpNum = this.ipToNumber(cidrIp);
+        const mask = (0xFFFFFFFF << (32 - prefixLen)) >>> 0;
+        
+        return (ipNum & mask) === (cidrIpNum & mask);
+    }
+
+    getLastIpInCidr(ip, prefixLen) {
+        // Get the last (broadcast) IP address in a CIDR block
+        const ipNum = this.ipToNumber(ip);
+        const hostBits = 32 - prefixLen;
+        const lastIpNum = (ipNum | ((1 << hostBits) - 1)) >>> 0;
+        return this.numberToIp(lastIpNum);
+    }
+
+    numberToIp(num) {
+        // Convert number back to IPv4 address
+        return [
+            (num >>> 24) & 0xFF,
+            (num >>> 16) & 0xFF,
+            (num >>> 8) & 0xFF,
+            num & 0xFF
+        ].join('.');
+    }
+
+    ipToNumber(ip) {
+        // Convert IPv4 address to number
+        return ip.split('.').reduce((acc, octet) => (acc << 8) + parseInt(octet, 10), 0) >>> 0;
+    }
+
+    isSecurityGroupInternal(sg, allSecurityGroups, vpcCidrBlocks, prefixLists) {
+        // Check if all ingress sources are within the VPC's CIDR blocks
+        if (!sg.VpcId) {
+            return false; // Default VPC or no VPC, can't determine
+        }
+        
+        if (!vpcCidrBlocks || vpcCidrBlocks.length === 0) {
+            return false; // No VPC CIDR data available
+        }
+        
+        // If no ingress rules, consider it internal (no external access)
+        if (!sg.IpPermissions || sg.IpPermissions.length === 0) {
+            return true;
+        }
+        
+        // Check all ingress rules
+        for (const permission of sg.IpPermissions) {
+            // Check CIDR sources
+            if (permission.IpRanges && permission.IpRanges.length > 0) {
+                for (const range of permission.IpRanges) {
+                    const cidr = range.CidrIp || '0.0.0.0/0';
+                    // 0.0.0.0/0 means external access
+                    if (cidr === '0.0.0.0/0') {
+                        return false;
+                    }
+                    // Check if CIDR is within VPC
+                    if (!this.isCidrContainedInVpc(cidr, vpcCidrBlocks)) {
+                        return false;
+                    }
+                }
+            }
+            
+            // Check Security Group sources
+            if (permission.UserIdGroupPairs && permission.UserIdGroupPairs.length > 0) {
+                for (const pair of permission.UserIdGroupPairs) {
+                    const sourceSgId = pair.GroupId || pair.GroupName;
+                    const sourceSg = allSecurityGroups.find(s => s.GroupId === sourceSgId || s.GroupName === sourceSgId);
+                    // If source SG is in a different VPC, it's external
+                    if (sourceSg && sourceSg.VpcId !== sg.VpcId) {
+                        return false;
+                    }
+                    // If source SG not found, can't determine - assume external
+                    if (!sourceSg) {
+                        return false;
+                    }
+                }
+            }
+            
+            // Check Prefix List sources
+            if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
+                for (const prefixListId of permission.PrefixListIds) {
+                    const prefixListInfo = prefixLists.get(prefixListId.PrefixListId);
+                    // Prefix lists in AWS don't expose their CIDR contents directly
+                    // We can't determine if they're internal, so assume external
+                    // (This is conservative - if we can't verify, mark as external)
+                    return false;
+                }
+            }
+        }
+        
+        // All sources are within VPC
+        return true;
+    }
+
+    getOrCreateCidrNode(cidr, allVpcCidrBlocks) {
         // Check if CIDR node already exists
-        let nodeId = this.nodes.findIndex(n => n.group === 'cidr' && n.cidr === cidr);
+        let nodeId = this.nodes.findIndex(n => (n.group === 'cidr' || n.group === 'cidrInternal') && n.cidr === cidr);
         if (nodeId === -1) {
             nodeId = this.nodes.length;
+            
+            // Check if CIDR is within any VPC
+            const isInternal = this.isCidrContainedInAnyVpc(cidr, allVpcCidrBlocks);
+            const groupType = isInternal ? 'cidrInternal' : 'cidr';
+            
             this.nodes.push({
                 id: nodeId,
                 label: cidr,
-                group: 'cidr',
-                title: `CIDR: ${cidr}`,
+                group: groupType,
+                title: `CIDR: ${cidr}${isInternal ? ' (within VPC)' : ''}`,
                 cidr: cidr
             });
         }
         return nodeId;
+    }
+
+    isCidrContainedInAnyVpc(cidr, allVpcCidrBlocks) {
+        // Check if a CIDR is contained within any VPC CIDR block
+        if (!allVpcCidrBlocks || allVpcCidrBlocks.length === 0) {
+            return false;
+        }
+        
+        // 0.0.0.0/0 is always external
+        if (cidr === '0.0.0.0/0') {
+            return false;
+        }
+        
+        // Check against all VPC CIDR blocks
+        for (const vpcCidr of allVpcCidrBlocks) {
+            if (this.isCidrContainedInVpc(cidr, [vpcCidr])) {
+                return true;
+            }
+        }
+        
+        return false;
     }
 
     getOrCreatePrefixListNode(prefixListId, prefixListInfo) {
@@ -435,8 +729,18 @@ class SecurityGroupVisualizer {
                 shape: 'box',
                 font: { color: 'white' }
             },
+            securityGroupInternal: {
+                color: { background: '#9B59B6', border: '#7D3C98' },
+                shape: 'box',
+                font: { color: 'white' }
+            },
             cidr: {
                 color: { background: '#F5A623', border: '#D68910' },
+                shape: 'ellipse',
+                font: { color: 'white' }
+            },
+            cidrInternal: {
+                color: { background: '#E67E22', border: '#D35400' },
                 shape: 'ellipse',
                 font: { color: 'white' }
             },
@@ -503,6 +807,7 @@ class SecurityGroupVisualizer {
         // Destroy existing network if it exists (for clean updates)
         if (this.network) {
             this.network.destroy();
+            this.network = null;
         }
 
         this.network = new vis.Network(container, data, options);
