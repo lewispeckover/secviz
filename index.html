@@ -78,6 +78,13 @@
             letter-spacing: 0.5px;
         }
 
+        .section-title {
+            font-size: 14px;
+            font-weight: 500;
+            color: #16191f;
+            margin-bottom: 12px;
+        }
+
         .nav-item {
             display: flex;
             align-items: center;
@@ -582,6 +589,80 @@
             height: 100%;
         }
 
+        .graph-legend {
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            background: #ffffff;
+            border: 1px solid #d5dbdb;
+            border-radius: 4px;
+            padding: 12px 16px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            z-index: 5;
+            font-size: 13px;
+            min-width: 200px;
+        }
+
+        .legend-title {
+            font-weight: 500;
+            color: #16191f;
+            margin-bottom: 12px;
+            font-size: 14px;
+        }
+
+        .legend-section {
+            margin-bottom: 16px;
+        }
+
+        .legend-section:last-child {
+            margin-bottom: 0;
+        }
+
+        .legend-section-title {
+            font-weight: 500;
+            color: #545b64;
+            font-size: 12px;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+
+        .legend-item:last-child {
+            margin-bottom: 0;
+        }
+
+        .legend-color {
+            width: 20px;
+            height: 20px;
+            border: 2px solid;
+            border-radius: 4px;
+            flex-shrink: 0;
+        }
+
+        .legend-color.legend-ellipse {
+            border-radius: 50%;
+        }
+
+        .legend-color.legend-diamond {
+            border-radius: 0;
+            transform: rotate(45deg);
+            width: 16px;
+            height: 16px;
+            margin: 2px;
+        }
+
+        .legend-item span {
+            color: #545b64;
+            font-size: 13px;
+        }
+
 
         /* Node Details Panel */
         .node-details-panel {
@@ -948,6 +1029,42 @@
             color: #004085;
             margin-bottom: 16px;
         }
+
+        .upload-instructions {
+            margin-bottom: 16px;
+        }
+
+        .instructions-content {
+            padding: 12px 16px;
+            background: #f9f9f9;
+            border-radius: 2px;
+            font-size: 14px;
+            color: #545b64;
+        }
+
+        .instructions-content p {
+            margin: 0 0 12px 0;
+        }
+
+        .instructions-content p:last-child {
+            margin-bottom: 0;
+        }
+
+        .instructions-content pre {
+            margin: 12px 0;
+            padding: 12px;
+            background: #ffffff;
+            border: 1px solid #d5dbdb;
+            border-radius: 2px;
+            overflow-x: auto;
+            font-size: 13px;
+            line-height: 1.5;
+        }
+
+        .instructions-content code {
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace;
+            color: #16191f;
+        }
     </style>
 </head>
 <body>
@@ -1016,13 +1133,46 @@
                             <div class="graph-filters" id="graph-filters">
                                 <label class="filter-checkbox">
                                     <input type="checkbox" id="filter-hide-no-active-interfaces" checked>
-                                    <span>Hide SGs with no active interfaces</span>
+                                    <span>Hide SGs with no active interfaces or no ingress rules</span>
                                 </label>
                             </div>
                         </div>
                     </div>
                     <div class="graph-container">
                         <div id="network"></div>
+                        <div class="graph-legend" id="graph-legend">
+                            <div class="legend-section">
+                                <div class="legend-section-title">Shapes</div>
+                                <div class="legend-item">
+                                    <div class="legend-color" style="background: #7d8998; border-color: #545b64;"></div>
+                                    <span>Security Group</span>
+                                </div>
+                                <div class="legend-item">
+                                    <div class="legend-color legend-ellipse" style="background: #7d8998; border-color: #545b64;"></div>
+                                    <span>CIDR</span>
+                                </div>
+                                <div class="legend-item">
+                                    <div class="legend-color legend-diamond" style="background: #7d8998; border-color: #545b64;"></div>
+                                    <span>Prefix List</span>
+                                </div>
+                            </div>
+                            
+                            <div class="legend-section">
+                                <div class="legend-section-title">Colors</div>
+                                <div class="legend-item">
+                                    <div class="legend-color" style="background: #E74C3C; border-color: #C0392B;"></div>
+                                    <span>Internet-accessible</span>
+                                </div>
+                                <div class="legend-item">
+                                    <div class="legend-color" style="background: #4A90E2; border-color: #2E5C8A;"></div>
+                                    <span>Private addresses only</span>
+                                </div>
+                                <div class="legend-item">
+                                    <div class="legend-color" style="background: #27AE60; border-color: #1E8449;"></div>
+                                    <span>Within VPC</span>
+                                </div>
+                            </div>
+                        </div>
                         <div class="node-details-panel" id="node-details-panel">
                             <div class="node-details-header" id="node-details-header">
                                 <h3 id="node-details-title">Security Group Details</h3>
@@ -1058,6 +1208,30 @@
                 <div>
                     <div class="section-title">Status</div>
                     <ul class="status-list" id="status-list"></ul>
+                </div>
+                <div class="upload-instructions">
+                    <div class="section-title">Generate API Output</div>
+                    <div class="instructions-content">
+                        <p>Use AWS CLI to export the required data:</p>
+                        <pre><code># Security Groups
+aws ec2 describe-security-groups > security-groups.json
+
+# Network Interfaces
+aws ec2 describe-network-interfaces > network-interfaces.json
+
+# Instances
+aws ec2 describe-instances > instances.json
+
+# Prefix Lists
+aws ec2 describe-prefix-lists > prefix-lists.json
+
+# VPCs
+aws ec2 describe-vpcs > vpcs.json
+
+# Load Balancers (optional)
+aws elbv2 describe-load-balancers > load-balancers.json</code></pre>
+                        <p><strong>Note:</strong> All pagination must be resolved. The AWS CLI handles this automatically.</p>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">

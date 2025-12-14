@@ -9,7 +9,8 @@ class SecurityGroupVisualizer {
             networkInterfaces: null,
             instances: null,
             prefixLists: null,
-            vpcs: null
+            vpcs: null,
+            loadBalancers: null
         };
 
         // Analyses by VPC ID
@@ -120,7 +121,8 @@ class SecurityGroupVisualizer {
                 networkInterfaces: null,
                 instances: null,
                 prefixLists: null,
-                vpcs: null
+                vpcs: null,
+                loadBalancers: null
             };
             this.analyses = new Map();
             this.currentView = 'list';
@@ -599,6 +601,16 @@ class SecurityGroupVisualizer {
             return 'vpcs';
         }
         
+        // Check for Load Balancers (ELBv2)
+        if (json.LoadBalancers && Array.isArray(json.LoadBalancers)) {
+            if (json.LoadBalancers.length > 0 && json.LoadBalancers[0].LoadBalancerArn) {
+                return 'loadBalancers';
+            }
+        }
+        if (Array.isArray(json) && json.length > 0 && json[0].LoadBalancerArn) {
+            return 'loadBalancers';
+        }
+        
         return null; // Unknown type
     }
 
@@ -611,7 +623,8 @@ class SecurityGroupVisualizer {
             'networkInterfaces': 'Network Interfaces',
             'instances': 'Instances',
             'prefixLists': 'Prefix Lists',
-            'vpcs': 'VPCs'
+            'vpcs': 'VPCs',
+            'loadBalancers': 'Load Balancers'
         };
         
         // Stage files (read and validate, but don't store yet)
@@ -703,7 +716,8 @@ class SecurityGroupVisualizer {
             { key: 'networkInterfaces', label: 'Network Interfaces' },
             { key: 'instances', label: 'Instances' },
             { key: 'prefixLists', label: 'Prefix Lists' },
-            { key: 'vpcs', label: 'VPCs' }
+            { key: 'vpcs', label: 'VPCs' },
+            { key: 'loadBalancers', label: 'Load Balancers', optional: true }
         ];
 
         statusList.innerHTML = required.map(item => {
@@ -720,6 +734,11 @@ class SecurityGroupVisualizer {
                 statusText = `${item.label} (${staged.fileName})`;
             } else if (loaded) {
                 statusClass = 'loaded';
+            }
+            
+            // Mark optional items
+            if (item.optional) {
+                statusText += ' (optional)';
             }
             
             return `
@@ -784,16 +803,18 @@ class SecurityGroupVisualizer {
             { key: 'networkInterfaces', label: 'Network Interfaces' },
             { key: 'instances', label: 'Instances' },
             { key: 'prefixLists', label: 'Prefix Lists' },
-            { key: 'vpcs', label: 'VPCs' }
+            { key: 'vpcs', label: 'VPCs' },
+            { key: 'loadBalancers', label: 'Load Balancers', optional: true }
         ];
 
         statusList.innerHTML = required.map(item => {
             const loaded = this.globalData[item.key] !== null;
             const statusClass = loaded ? 'loaded' : 'missing';
+            const label = item.optional ? `${item.label} (optional)` : item.label;
             return `
                 <li>
                     <span class="status-indicator ${statusClass}"></span>
-                    ${item.label}
+                    ${label}
                 </li>
             `;
         }).join('');
@@ -916,15 +937,30 @@ class SecurityGroupVisualizer {
             const vpcCidrBlocksForSg = this.selectedVpcId && vpcCidrs.has(sg.VpcId)
                 ? vpcCidrs.get(sg.VpcId)
                 : (vpcCidrs.get(sg.VpcId) || []);
-            const isInternal = this.isSecurityGroupInternal(sg, securityGroups, vpcCidrBlocksForSg, prefixLists);
-            const groupType = isInternal ? 'securityGroupInternal' : 'securityGroup';
+            const accessType = this.getSecurityGroupAccessType(sg, securityGroups, vpcCidrBlocksForSg, prefixLists, currentData);
+            
+            let groupType;
+            let titleSuffix = '';
+            if (accessType === 'internet') {
+                groupType = 'securityGroupInternet';
+                titleSuffix = '\nInternet-accessible (has public IPs or internet-routable ingress)';
+            } else if (accessType === 'internal') {
+                groupType = 'securityGroupInternal';
+                titleSuffix = '\nInternal-only (all ingress from within VPC)';
+            } else if (accessType === 'private') {
+                groupType = 'securityGroup';
+                titleSuffix = '\nPrivate addresses only (not internet-routable)';
+            } else {
+                groupType = 'securityGroup';
+                titleSuffix = '\nUnknown access type';
+            }
             
             // Store security group data for node details
             this.nodes.push({
                 id: index,
                 label: label,
                 group: groupType,
-                title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}${isInternal ? '\nInternal-only (all ingress from within VPC)' : ''}`,
+                title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}${titleSuffix}`,
                 sgId: sg.GroupId,
                 sgData: sg,
                 fixed: false  // Allow physics to position, but prevent manual dragging
@@ -1092,27 +1128,34 @@ class SecurityGroupVisualizer {
         const currentData = data || this.getCurrentData();
         let filtered = [...securityGroups];
 
-        // Filter: Hide security groups with no active interfaces
+        // Filter: Hide security groups with no active interfaces or no ingress rules
         // An interface is "active" if it's not attached to an instance, or if attached to a running instance
+        // This is an OR condition: hide if no active interfaces OR no ingress rules
         if (this.filterHideNoActiveInterfaces) {
             filtered = filtered.filter(sg => {
+                // Check if security group has ingress rules
+                const hasIngressRules = sg.IpPermissions && Array.isArray(sg.IpPermissions) && sg.IpPermissions.length > 0;
+                
                 const enis = this.findAllEnisForSecurityGroup(sg.GroupId, currentData);
-                if (enis.length === 0) return false; // Hide if no interfaces
                 
                 // Check if there's at least one active interface
-                const hasActiveInterface = enis.some(eni => {
-                    // If not attached to an instance, it's active
-                    if (!eni.Attachment || !eni.Attachment.InstanceId) {
-                        return true;
-                    }
-                    
-                    // If attached to an instance, check if instance is running
-                    const instance = this.findInstance(eni.Attachment.InstanceId, currentData);
-                    if (!instance || !instance.State) return false;
-                    return instance.State.Name === 'running';
-                });
+                let hasActiveInterface = false;
+                if (enis.length > 0) {
+                    hasActiveInterface = enis.some(eni => {
+                        // If not attached to an instance, it's active
+                        if (!eni.Attachment || !eni.Attachment.InstanceId) {
+                            return true;
+                        }
+                        
+                        // If attached to an instance, check if instance is running
+                        const instance = this.findInstance(eni.Attachment.InstanceId, currentData);
+                        if (!instance || !instance.State) return false;
+                        return instance.State.Name === 'running';
+                    });
+                }
                 
-                return hasActiveInterface; // Hide if no active interfaces
+                // Show only if has active interfaces AND has ingress rules
+                return hasActiveInterface && hasIngressRules;
             });
         }
 
@@ -1365,21 +1408,192 @@ class SecurityGroupVisualizer {
         return true;
     }
 
+    isPrivateIp(ip) {
+        // Check if IP is in private address space (RFC 1918)
+        if (!ip) return false;
+        
+        const parts = ip.split('.').map(Number);
+        if (parts.length !== 4 || parts.some(isNaN)) return false;
+        
+        // 10.0.0.0/8
+        if (parts[0] === 10) return true;
+        
+        // 172.16.0.0/12
+        if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+        
+        // 192.168.0.0/16
+        if (parts[0] === 192 && parts[1] === 168) return true;
+        
+        // 169.254.0.0/16 (link-local, also private)
+        if (parts[0] === 169 && parts[1] === 254) return true;
+        
+        return false;
+    }
+
+    isCidrPrivate(cidr) {
+        // Check if CIDR block is in private address space
+        if (!cidr) return false;
+        
+        // 0.0.0.0/0 is not private (it's everything)
+        if (cidr === '0.0.0.0/0') return false;
+        
+        const parts = cidr.split('/');
+        const ip = parts[0];
+        return this.isPrivateIp(ip);
+    }
+
+    getSecurityGroupAccessType(sg, allSecurityGroups, vpcCidrBlocks, prefixLists, currentData) {
+        // Returns: 'internet' | 'private' | 'internal' | 'unknown'
+        // 'internet' - has public IPs or internet-routable ingress
+        // 'private' - has private IPs or private CIDR ingress, but not purely VPC-internal
+        // 'internal' - purely within VPC
+        // 'unknown' - can't determine
+        
+        // First check if it's purely internal
+        const isInternal = this.isSecurityGroupInternal(sg, allSecurityGroups, vpcCidrBlocks, prefixLists);
+        if (isInternal) {
+            return 'internal';
+        }
+        
+        // Check if security group has public IPs attached via network interfaces
+        let hasPublicIp = false;
+        let hasPrivateIp = false;
+        
+        if (currentData && currentData.networkInterfaces) {
+            const enis = this.findAllEnisForSecurityGroup(sg.GroupId, currentData);
+            for (const eni of enis) {
+                // Check if ENI has public IP
+                if (eni.Association && eni.Association.PublicIp) {
+                    if (!this.isPrivateIp(eni.Association.PublicIp)) {
+                        hasPublicIp = true;
+                    } else {
+                        hasPrivateIp = true;
+                    }
+                }
+            }
+        }
+        
+        // Check if attached instances have public IPs
+        if (currentData && currentData.instances) {
+            const instances = this.extractInstances(currentData.instances);
+            for (const instance of instances) {
+                if (instance.SecurityGroups && instance.SecurityGroups.some(g => g.GroupId === sg.GroupId)) {
+                    if (instance.PublicIpAddress) {
+                        if (!this.isPrivateIp(instance.PublicIpAddress)) {
+                            hasPublicIp = true;
+                        } else {
+                            hasPrivateIp = true;
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Check ingress rules
+        if (!sg.IpPermissions || sg.IpPermissions.length === 0) {
+            // No rules - if has public IP, it's internet; if only private IP, it's private; otherwise unknown
+            if (hasPublicIp) return 'internet';
+            if (hasPrivateIp) return 'private';
+            return 'unknown';
+        }
+        
+        let hasInternetRule = false;
+        let hasPrivateRule = false;
+        
+        if (!vpcCidrBlocks || vpcCidrBlocks.length === 0) {
+            // Can't determine VPC boundaries, check for 0.0.0.0/0 and private CIDRs
+            for (const permission of sg.IpPermissions) {
+                if (permission.IpRanges && permission.IpRanges.length > 0) {
+                    for (const range of permission.IpRanges) {
+                        const cidr = range.CidrIp || '0.0.0.0/0';
+                        if (cidr === '0.0.0.0/0') {
+                            hasInternetRule = true;
+                        } else if (this.isCidrPrivate(cidr)) {
+                            hasPrivateRule = true;
+                        } else {
+                            // Non-private, non-VPC CIDR - assume internet-routable
+                            hasInternetRule = true;
+                        }
+                    }
+                }
+            }
+            
+            // Prefix lists - assume external (conservative)
+            for (const permission of sg.IpPermissions) {
+                if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
+                    hasInternetRule = true;
+                }
+            }
+        } else {
+            // Check all ingress rules
+            for (const permission of sg.IpPermissions) {
+                // Check CIDR sources
+                if (permission.IpRanges && permission.IpRanges.length > 0) {
+                    for (const range of permission.IpRanges) {
+                        const cidr = range.CidrIp || '0.0.0.0/0';
+                        // 0.0.0.0/0 means internet access
+                        if (cidr === '0.0.0.0/0') {
+                            hasInternetRule = true;
+                        } else if (this.isCidrPrivate(cidr)) {
+                            // Private CIDR that's not in VPC
+                            if (!this.isCidrContainedInVpc(cidr, vpcCidrBlocks)) {
+                                hasPrivateRule = true;
+                            }
+                        } else if (!this.isCidrContainedInVpc(cidr, vpcCidrBlocks)) {
+                            // Non-private, non-VPC CIDR - assume internet-routable
+                            hasInternetRule = true;
+                        }
+                    }
+                }
+                
+                // Prefix lists - assume external (conservative)
+                if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
+                    hasInternetRule = true;
+                }
+            }
+        }
+        
+        // Determine final classification
+        if (hasPublicIp || hasInternetRule) {
+            return 'internet';
+        }
+        if (hasPrivateIp || hasPrivateRule) {
+            return 'private';
+        }
+        
+        return 'unknown';
+    }
+
     getOrCreateCidrNode(cidr, allVpcCidrBlocks) {
-        // Check if CIDR node already exists
-        let nodeId = this.nodes.findIndex(n => (n.group === 'cidr' || n.group === 'cidrInternal') && n.cidr === cidr);
+        // Check if CIDR node already exists (check all possible CIDR group types)
+        let nodeId = this.nodes.findIndex(n => 
+            (n.group === 'cidr' || n.group === 'cidrInternal' || n.group === 'cidrInternet' || n.group === 'cidrPrivate') && n.cidr === cidr
+        );
         if (nodeId === -1) {
             nodeId = this.nodes.length;
             
-            // Check if CIDR is within any VPC
+            // Determine CIDR classification
             const isInternal = this.isCidrContainedInAnyVpc(cidr, allVpcCidrBlocks);
-            const groupType = isInternal ? 'cidrInternal' : 'cidr';
+            const isPrivate = this.isCidrPrivate(cidr);
+            
+            let groupType;
+            let titleSuffix = '';
+            if (isInternal) {
+                groupType = 'cidrInternal'; // Green - within VPC
+                titleSuffix = ' (within VPC)';
+            } else if (isPrivate) {
+                groupType = 'cidrPrivate'; // Blue - private addresses only
+                titleSuffix = ' (private addresses)';
+            } else {
+                groupType = 'cidrInternet'; // Red - internet-routable
+                titleSuffix = ' (internet-routable)';
+            }
             
             this.nodes.push({
                 id: nodeId,
                 label: cidr,
                 group: groupType,
-                title: `CIDR: ${cidr}${isInternal ? ' (within VPC)' : ''}`,
+                title: `CIDR: ${cidr}${titleSuffix}`,
                 cidr: cidr,
                 fixed: false
             });
@@ -1408,19 +1622,71 @@ class SecurityGroupVisualizer {
         return false;
     }
 
+    getPrefixListAccessType(prefixListInfo, vpcCidrBlocks) {
+        // Since prefix lists don't expose their CIDR contents in DescribePrefixLists,
+        // we need to infer the type. Default to conservative (internet) if we can't determine.
+        
+        if (!prefixListInfo) {
+            return 'internet'; // Conservative default
+        }
+        
+        // Check prefix list name for common AWS-managed prefix lists
+        const name = (prefixListInfo.PrefixListName || '').toLowerCase();
+        
+        // AWS S3, CloudFront, and other AWS services are typically internet-routable
+        if (name.includes('s3') || name.includes('cloudfront') || name.includes('global')) {
+            return 'internet';
+        }
+        
+        // VPC-specific prefix lists might be internal
+        if (name.includes('vpc') || name.includes('internal')) {
+            // Check if we can verify it's in the VPC
+            // Since we don't have CIDR contents, we'll be conservative
+            return 'private'; // Could be internal, but we'll mark as private
+        }
+        
+        // Default to internet as conservative approach (can't verify contents)
+        return 'internet';
+    }
+
     getOrCreatePrefixListNode(prefixListId, prefixListInfo) {
-        // Check if Prefix List node already exists
-        let nodeId = this.nodes.findIndex(n => n.group === 'prefixList' && n.prefixListId === prefixListId);
+        // Check if Prefix List node already exists (check all possible prefix list group types)
+        let nodeId = this.nodes.findIndex(n => 
+            (n.group === 'prefixList' || n.group === 'prefixListInternet' || 
+             n.group === 'prefixListPrivate' || n.group === 'prefixListInternal') && 
+            n.prefixListId === prefixListId
+        );
         if (nodeId === -1) {
             const label = prefixListInfo 
                 ? `${prefixListInfo.PrefixListName || prefixListId}\n(${prefixListId})`
                 : prefixListId;
+            
+            // Get VPC CIDR blocks for classification (if available)
+            const currentData = this.getCurrentData();
+            const vpcCidrs = this.parseVpcCidrs(currentData);
+            const allVpcCidrBlocks = Array.from(vpcCidrs.values()).flat();
+            
+            const accessType = this.getPrefixListAccessType(prefixListInfo, allVpcCidrBlocks);
+            
+            let groupType;
+            let titleSuffix = '';
+            if (accessType === 'internet') {
+                groupType = 'prefixListInternet';
+                titleSuffix = ' (internet-routable)';
+            } else if (accessType === 'private') {
+                groupType = 'prefixListPrivate';
+                titleSuffix = ' (private addresses)';
+            } else {
+                groupType = 'prefixListInternal';
+                titleSuffix = ' (within VPC)';
+            }
+            
             nodeId = this.nodes.length;
             this.nodes.push({
                 id: nodeId,
                 label: label,
-                group: 'prefixList',
-                title: `Prefix List: ${prefixListId}`,
+                group: groupType,
+                title: `Prefix List: ${prefixListId}${titleSuffix}`,
                 prefixListId: prefixListId,
                 fixed: false
             });
@@ -1478,22 +1744,42 @@ class SecurityGroupVisualizer {
                 font: { color: 'white' }
             },
             securityGroupInternal: {
-                color: { background: '#9B59B6', border: '#7D3C98' },
+                color: { background: '#27AE60', border: '#1E8449' }, // Green for VPC-internal
                 shape: 'box',
                 font: { color: 'white' }
             },
-            cidr: {
-                color: { background: '#F5A623', border: '#D68910' },
+            securityGroupInternet: {
+                color: { background: '#E74C3C', border: '#C0392B' },
+                shape: 'box',
+                font: { color: 'white' }
+            },
+            cidrInternet: {
+                color: { background: '#E74C3C', border: '#C0392B' }, // Red - internet-routable
+                shape: 'ellipse',
+                font: { color: 'white' }
+            },
+            cidrPrivate: {
+                color: { background: '#4A90E2', border: '#2E5C8A' }, // Blue - private addresses only
                 shape: 'ellipse',
                 font: { color: 'white' }
             },
             cidrInternal: {
-                color: { background: '#E67E22', border: '#D35400' },
+                color: { background: '#27AE60', border: '#1E8449' }, // Green - within VPC
                 shape: 'ellipse',
                 font: { color: 'white' }
             },
-            prefixList: {
-                color: { background: '#7ED321', border: '#5BA315' },
+            prefixListInternet: {
+                color: { background: '#E74C3C', border: '#C0392B' }, // Red - internet-routable
+                shape: 'diamond',
+                font: { color: 'white' }
+            },
+            prefixListPrivate: {
+                color: { background: '#4A90E2', border: '#2E5C8A' }, // Blue - private addresses only
+                shape: 'diamond',
+                font: { color: 'white' }
+            },
+            prefixListInternal: {
+                color: { background: '#27AE60', border: '#1E8449' }, // Green - within VPC
                 shape: 'diamond',
                 font: { color: 'white' }
             }
@@ -1984,4 +2270,5 @@ class SecurityGroupVisualizer {
 document.addEventListener('DOMContentLoaded', () => {
     new SecurityGroupVisualizer();
 });
+
 
