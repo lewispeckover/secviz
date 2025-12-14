@@ -1076,25 +1076,8 @@ class SecurityGroupVisualizer {
     }
 
     getSecurityGroupLabel(sg) {
-        // Try to get a meaningful label
         const name = sg.GroupName || '';
         const id = sg.GroupId || '';
-        
-        // Try to get instance name from network interfaces
-        const currentData = this.getCurrentData();
-        if (currentData.networkInterfaces) {
-            const eni = this.findEniForSecurityGroup(sg.GroupId, currentData);
-            if (eni && eni.Attachment && eni.Attachment.InstanceId) {
-                const instance = this.findInstance(eni.Attachment.InstanceId, currentData);
-                if (instance && instance.Tags) {
-                    const nameTag = instance.Tags.find(t => t.Key === 'Name');
-                    if (nameTag) {
-                        return `${nameTag.Value}\n(${id})`;
-                    }
-                }
-            }
-        }
-
         return name ? `${name}\n(${id})` : id;
     }
 
