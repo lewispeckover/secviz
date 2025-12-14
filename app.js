@@ -29,6 +29,7 @@ class SecurityGroupVisualizer {
         this.edgeRules = new Map(); // Map edge ID to rule details
         this._cachedEnis = null; // Cache for extracted network interfaces
         this.selectedVpcId = ''; // Selected VPC ID for filtering
+        this.filterHideNoActiveInterfaces = true; // Hide SGs with no active interfaces
 
         // Load saved data from localStorage
         this.loadFromStorage();
@@ -40,6 +41,7 @@ class SecurityGroupVisualizer {
         this.setupNavigation();
         this.setupFileUpload();
         this.setupNodeDetails();
+        this.setupGraphFilters();
         this.updateAnalysesList();
         
         // Restore view state if we have saved data
@@ -189,6 +191,18 @@ class SecurityGroupVisualizer {
         }
     }
 
+
+    setupGraphFilters() {
+        const hideNoActiveInterfacesCheckbox = document.getElementById('filter-hide-no-active-interfaces');
+        
+        if (hideNoActiveInterfacesCheckbox) {
+            hideNoActiveInterfacesCheckbox.checked = this.filterHideNoActiveInterfaces;
+            hideNoActiveInterfacesCheckbox.addEventListener('change', (e) => {
+                this.filterHideNoActiveInterfaces = e.target.checked;
+                this.updateVisualization();
+            });
+        }
+    }
 
     setupNodeDetails() {
         const toggle = document.getElementById('node-details-toggle');
@@ -865,8 +879,6 @@ class SecurityGroupVisualizer {
         }
         // If VPC is selected but CIDR data not available yet, continue with empty CIDR blocks
         // (internal/external coloring won't work, but visualization will)
-        
-        const sgMap = new Map(); // sg-id -> node index
 
         // Extract Security Groups from API response
         let securityGroups = this.extractSecurityGroups(sgData);
@@ -883,6 +895,16 @@ class SecurityGroupVisualizer {
         if (!securityGroups || securityGroups.length === 0) {
             return;
         }
+
+        // Apply filters to security groups
+        securityGroups = this.applySecurityGroupFilters(securityGroups, currentData);
+
+        // If no security groups remain after filtering, return early
+        if (!securityGroups || securityGroups.length === 0) {
+            return;
+        }
+
+        const sgMap = new Map(); // sg-id -> node index
 
         // Create nodes for each Security Group
         securityGroups.forEach((sg, index) => {
@@ -1064,6 +1086,37 @@ class SecurityGroupVisualizer {
         return this._cachedEnis ? this._cachedEnis.filter(eni => 
             eni.Groups && eni.Groups.some(g => g.GroupId === sgId)
         ) : [];
+    }
+
+    applySecurityGroupFilters(securityGroups, data = null) {
+        const currentData = data || this.getCurrentData();
+        let filtered = [...securityGroups];
+
+        // Filter: Hide security groups with no active interfaces
+        // An interface is "active" if it's not attached to an instance, or if attached to a running instance
+        if (this.filterHideNoActiveInterfaces) {
+            filtered = filtered.filter(sg => {
+                const enis = this.findAllEnisForSecurityGroup(sg.GroupId, currentData);
+                if (enis.length === 0) return false; // Hide if no interfaces
+                
+                // Check if there's at least one active interface
+                const hasActiveInterface = enis.some(eni => {
+                    // If not attached to an instance, it's active
+                    if (!eni.Attachment || !eni.Attachment.InstanceId) {
+                        return true;
+                    }
+                    
+                    // If attached to an instance, check if instance is running
+                    const instance = this.findInstance(eni.Attachment.InstanceId, currentData);
+                    if (!instance || !instance.State) return false;
+                    return instance.State.Name === 'running';
+                });
+                
+                return hasActiveInterface; // Hide if no active interfaces
+            });
+        }
+
+        return filtered;
     }
 
     getEniInfo(eni) {
@@ -1771,6 +1824,12 @@ class SecurityGroupVisualizer {
                                 if (nameTag) {
                                     instanceInfo = `Instance: ${nameTag.Value} (${eni.Attachment.InstanceId})`;
                                 }
+                            }
+                            // Add power state if available
+                            if (instance.State && instance.State.Name) {
+                                const stateName = instance.State.Name;
+                                const stateColor = stateName === 'running' ? '#1d8102' : (stateName === 'stopped' ? '#d13212' : '#545b64');
+                                instanceInfo += ` <span style="color: ${stateColor}; font-weight: 500;">(${stateName})</span>`;
                             }
                             networkInterfacesHtml += `<div class="eni-detail">${instanceInfo}</div>`;
                         } else {

@@ -178,6 +178,33 @@
             align-items: center;
         }
 
+        .graph-filters {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .filter-checkbox {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 14px;
+            color: #16191f;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .filter-checkbox input[type="checkbox"] {
+            width: 16px;
+            height: 16px;
+            cursor: pointer;
+            accent-color: #0073bb;
+        }
+
+        .filter-checkbox span {
+            font-weight: 400;
+        }
+
         .page-actions-icon {
             width: 32px;
             height: 32px;
@@ -986,6 +1013,12 @@
                     <div class="page-header">
                         <h1 class="page-title" id="detail-title">Ingress Analysis</h1>
                         <div class="page-actions">
+                            <div class="graph-filters" id="graph-filters">
+                                <label class="filter-checkbox">
+                                    <input type="checkbox" id="filter-hide-no-active-interfaces" checked>
+                                    <span>Hide SGs with no active interfaces</span>
+                                </label>
+                            </div>
                         </div>
                     </div>
                     <div class="graph-container">
