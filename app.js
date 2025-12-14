@@ -2317,9 +2317,9 @@ class SecurityGroupVisualizer {
             
             // Add filter dropdown
             inboundRulesHtml += `
-                <div style="margin-bottom: 16px;">
-                    <label for="inbound-rules-filter" style="display: block; margin-bottom: 8px; font-weight: 500; color: #16191f;">Filter by Source:</label>
-                    <select id="inbound-rules-filter" style="width: 100%; padding: 8px; border: 1px solid #d5dbdb; border-radius: 4px; font-size: 14px; background: #ffffff;">
+                <div style="margin-bottom: 16px; display: flex; align-items: center; gap: 12px;">
+                    <label for="inbound-rules-filter" style="font-weight: 500; color: #16191f; white-space: nowrap;">Filter by Source:</label>
+                    <select id="inbound-rules-filter" style="flex: 1; padding: 8px; border: 1px solid #d5dbdb; border-radius: 4px; font-size: 14px; background: #ffffff;">
                         <option value="all" ${defaultFilter === 'all' ? 'selected' : ''}>All Sources</option>
                         ${Array.from(allSources).sort().map(source => 
                             `<option value="${source.replace(/"/g, '&quot;')}" ${defaultFilter === source ? 'selected' : ''}>${source}</option>`

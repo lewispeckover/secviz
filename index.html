@@ -198,7 +198,10 @@
             font-size: 14px;
             color: #16191f;
             cursor: pointer;
-            user-select: none;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+            -moz-user-select: none !important;
+            -ms-user-select: none !important;
         }
 
         .filter-checkbox input[type="checkbox"] {
@@ -210,6 +213,10 @@
 
         .filter-checkbox span {
             font-weight: 400;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+            -moz-user-select: none !important;
+            -ms-user-select: none !important;
         }
 
         .page-actions-icon {
@@ -1147,10 +1154,6 @@
                                 <div class="legend-item">
                                     <div class="legend-color" style="background: #7d8998; border-color: #545b64;"></div>
                                     <span>Security Group</span>
-                                </div>
-                                <div class="legend-item">
-                                    <div class="legend-color legend-ellipse" style="background: #7d8998; border-color: #545b64;"></div>
-                                    <span>CIDR</span>
                                 </div>
                                 <div class="legend-item">
                                     <div class="legend-color legend-diamond" style="background: #7d8998; border-color: #545b64;"></div>
