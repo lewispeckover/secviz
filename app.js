@@ -1554,47 +1554,58 @@ class SecurityGroupVisualizer {
     showNodeDetails(node) {
         const panel = document.getElementById('node-details-panel');
         const content = document.getElementById('node-details-content');
-        if (!panel || !content) return;
+        const tabsContainer = document.getElementById('node-details-tabs');
+        const titleElement = document.getElementById('node-details-title');
+        if (!panel || !content || !tabsContainer || !titleElement) return;
 
         const sg = node.sgData;
-        let html = '';
+        const currentData = this.getCurrentData();
+        
+        // Update title
+        const nodeTitle = sg.GroupName || sg.GroupId || 'Security Group';
+        titleElement.textContent = nodeTitle;
 
-        // Security Group Info
-        html += `<div class="detail-section">
-            <h4>Security Group Information</h4>
-            <div class="detail-item">
-                <span class="detail-label">ID:</span>
-                <span class="detail-value">${sg.GroupId || 'N/A'}</span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">Name:</span>
-                <span class="detail-value">${sg.GroupName || 'N/A'}</span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">VPC:</span>
-                <span class="detail-value">${sg.VpcId || 'default'}</span>
-            </div>
-            <div class="detail-item">
-                <span class="detail-label">Description:</span>
-                <span class="detail-value">${sg.Description || 'N/A'}</span>
+        // Create tabs
+        tabsContainer.innerHTML = `
+            <button class="node-details-tab active" data-tab="details">Details</button>
+            <button class="node-details-tab" data-tab="network-interfaces">Network Interfaces</button>
+            <button class="node-details-tab" data-tab="inbound-rules">Inbound Rules</button>
+        `;
+
+        // Details tab content
+        let detailsHtml = `<div class="node-details-tab-content active" id="tab-details">
+            <div class="detail-section">
+                <div class="detail-item">
+                    <span class="detail-label">ID:</span>
+                    <span class="detail-value">${sg.GroupId || 'N/A'}</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Name:</span>
+                    <span class="detail-value">${sg.GroupName || 'N/A'}</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">VPC:</span>
+                    <span class="detail-value">${sg.VpcId || 'default'}</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Description:</span>
+                    <span class="detail-value">${sg.Description || 'N/A'}</span>
+                </div>
             </div>
         </div>`;
 
-        // Network Interfaces
-        const currentData = this.getCurrentData();
+        // Network Interfaces tab content
+        let networkInterfacesHtml = `<div class="node-details-tab-content" id="tab-network-interfaces">`;
         if (currentData.networkInterfaces) {
             const enis = this.findAllEnisForSecurityGroup(sg.GroupId, currentData);
             if (enis.length > 0) {
-                html += `<div class="detail-section">
-                    <h4>Network Interfaces (${enis.length})</h4>
-                    <ul class="eni-list">`;
-                
+                networkInterfacesHtml += `<ul class="eni-list">`;
                 enis.forEach(eni => {
-                    html += `<li class="eni-item">`;
-                    html += `<div class="eni-id">${eni.NetworkInterfaceId || 'N/A'}</div>`;
+                    networkInterfacesHtml += `<li class="eni-item">`;
+                    networkInterfacesHtml += `<div class="eni-id">${eni.NetworkInterfaceId || 'N/A'}</div>`;
                     
                     if (eni.PrivateIpAddress) {
-                        html += `<div class="eni-detail">IP: ${eni.PrivateIpAddress}</div>`;
+                        networkInterfacesHtml += `<div class="eni-detail">IP: ${eni.PrivateIpAddress}</div>`;
                     }
                     
                     if (eni.Attachment && eni.Attachment.InstanceId) {
@@ -1607,29 +1618,80 @@ class SecurityGroupVisualizer {
                                     instanceInfo = `Instance: ${nameTag.Value} (${eni.Attachment.InstanceId})`;
                                 }
                             }
-                            html += `<div class="eni-detail">${instanceInfo}</div>`;
+                            networkInterfacesHtml += `<div class="eni-detail">${instanceInfo}</div>`;
                         } else {
-                            html += `<div class="eni-detail">Instance: ${eni.Attachment.InstanceId}</div>`;
+                            networkInterfacesHtml += `<div class="eni-detail">Instance: ${eni.Attachment.InstanceId}</div>`;
                         }
                     }
                     
                     if (eni.Description) {
-                        html += `<div class="eni-detail">Description: ${eni.Description}</div>`;
+                        networkInterfacesHtml += `<div class="eni-detail">Description: ${eni.Description}</div>`;
                     }
                     
-                    html += `</li>`;
+                    networkInterfacesHtml += `</li>`;
                 });
-                
-                html += `</ul></div>`;
+                networkInterfacesHtml += `</ul>`;
             } else {
-                html += `<div class="detail-section">
-                    <h4>Network Interfaces</h4>
-                    <div class="detail-item">No network interfaces found</div>
-                </div>`;
+                networkInterfacesHtml += `<div class="detail-item">No network interfaces found for this security group</div>`;
             }
+        } else {
+            networkInterfacesHtml += `<div class="detail-item">Network interfaces data not loaded</div>`;
         }
+        networkInterfacesHtml += `</div>`;
 
-        content.innerHTML = html;
+        // Inbound Rules tab content
+        let inboundRulesHtml = `<div class="node-details-tab-content" id="tab-inbound-rules">`;
+        if (sg.IpPermissions && sg.IpPermissions.length > 0) {
+            inboundRulesHtml += `<ul class="eni-list">`;
+            sg.IpPermissions.forEach((permission, index) => {
+                const protocol = permission.IpProtocol === '-1' ? 'All' : (permission.IpProtocol || 'All');
+                const fromPort = permission.FromPort !== undefined ? permission.FromPort : 'Any';
+                const toPort = permission.ToPort !== undefined ? permission.ToPort : 'Any';
+                const portRange = fromPort === toPort ? String(fromPort) : `${fromPort}-${toPort}`;
+                
+                inboundRulesHtml += `<li class="eni-item">`;
+                inboundRulesHtml += `<div class="eni-id">Rule ${index + 1}</div>`;
+                inboundRulesHtml += `<div class="eni-detail">Protocol: ${protocol}</div>`;
+                inboundRulesHtml += `<div class="eni-detail">Port Range: ${portRange}</div>`;
+                
+                // Sources
+                const sources = [];
+                if (permission.UserIdGroupPairs && permission.UserIdGroupPairs.length > 0) {
+                    permission.UserIdGroupPairs.forEach(pair => {
+                        sources.push(`Security Group: ${pair.GroupId || pair.GroupName || 'N/A'}`);
+                    });
+                }
+                if (permission.IpRanges && permission.IpRanges.length > 0) {
+                    permission.IpRanges.forEach(range => {
+                        const cidr = range.CidrIp || '0.0.0.0/0';
+                        const desc = range.Description ? ` (${range.Description})` : '';
+                        sources.push(`CIDR: ${cidr}${desc}`);
+                    });
+                }
+                if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
+                    permission.PrefixListIds.forEach(pl => {
+                        sources.push(`Prefix List: ${pl.PrefixListId || 'N/A'}`);
+                    });
+                }
+                
+                if (sources.length > 0) {
+                    inboundRulesHtml += `<div class="eni-detail">Sources:</div>`;
+                    sources.forEach(source => {
+                        inboundRulesHtml += `<div class="eni-detail" style="margin-left: 16px;">• ${source}</div>`;
+                    });
+                } else {
+                    inboundRulesHtml += `<div class="eni-detail">No sources specified</div>`;
+                }
+                
+                inboundRulesHtml += `</li>`;
+            });
+            inboundRulesHtml += `</ul>`;
+        } else {
+            inboundRulesHtml += `<div class="detail-item">No inbound rules configured</div>`;
+        }
+        inboundRulesHtml += `</div>`;
+
+        content.innerHTML = detailsHtml + networkInterfacesHtml + inboundRulesHtml;
         panel.classList.add('visible');
         
         // Add class to visualization container to adjust network height
@@ -1637,6 +1699,26 @@ class SecurityGroupVisualizer {
         if (visualization) {
             visualization.classList.add('node-details-visible');
         }
+
+        // Setup tab switching
+        const tabs = tabsContainer.querySelectorAll('.node-details-tab');
+        tabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                const tabName = tab.getAttribute('data-tab');
+                
+                // Update active tab
+                tabs.forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                
+                // Update active content
+                const allTabContents = content.querySelectorAll('.node-details-tab-content');
+                allTabContents.forEach(tc => tc.classList.remove('active'));
+                const activeContent = content.querySelector(`#tab-${tabName}`);
+                if (activeContent) {
+                    activeContent.classList.add('active');
+                }
+            });
+        });
 
         // Setup toggle button and header click
         const toggle = document.getElementById('node-details-toggle');

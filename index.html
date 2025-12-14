@@ -566,9 +566,10 @@
             border-top: 1px solid #d5dbdb;
             box-shadow: 0 -2px 4px rgba(0,0,0,0.1);
             display: none;
-            max-height: 40%;
+            height: 45%;
             flex-direction: column;
             z-index: 10;
+            overflow: hidden;
         }
 
         .node-details-panel.visible {
@@ -588,7 +589,7 @@
         .node-details-header h3 {
             font-size: 14px;
             margin: 0;
-            font-weight: 400;
+            font-weight: 500;
             color: #16191f;
         }
 
@@ -615,10 +616,10 @@
         }
 
         .node-details-content {
-            padding: 16px;
-            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
             flex: 1;
-            font-size: 14px;
         }
 
         .node-details-content .detail-section {
@@ -683,6 +684,50 @@
 
         .node-details-panel.collapsed .node-details-content {
             display: none;
+        }
+
+        /* Tabs */
+        .node-details-tabs {
+            display: flex;
+            border-bottom: 1px solid #d5dbdb;
+            background: #ffffff;
+            padding: 0 16px;
+        }
+
+        .node-details-tab {
+            padding: 12px 16px;
+            font-size: 14px;
+            font-weight: 400;
+            color: #545b64;
+            background: transparent;
+            border: none;
+            border-bottom: 2px solid transparent;
+            cursor: pointer;
+            transition: color 0.15s ease, border-color 0.15s ease;
+            font-family: inherit;
+        }
+
+        .node-details-tab:hover {
+            color: #16191f;
+        }
+
+        .node-details-tab.active {
+            color: #0073bb;
+            border-bottom-color: #0073bb;
+            font-weight: 500;
+        }
+
+        .node-details-tab-content {
+            display: none;
+            padding: 16px;
+            padding-bottom: 24px;
+            overflow-y: auto;
+            flex: 1;
+            font-size: 14px;
+        }
+
+        .node-details-tab-content.active {
+            display: block;
         }
 
         /* File Upload Modal */
@@ -947,9 +992,10 @@
                         <div id="network"></div>
                         <div class="node-details-panel" id="node-details-panel">
                             <div class="node-details-header" id="node-details-header">
-                                <h3>Security Group Details</h3>
+                                <h3 id="node-details-title">Security Group Details</h3>
                                 <button class="node-details-toggle" id="node-details-toggle">−</button>
                             </div>
+                            <div class="node-details-tabs" id="node-details-tabs"></div>
                             <div class="node-details-content" id="node-details-content"></div>
                         </div>
                     </div>
