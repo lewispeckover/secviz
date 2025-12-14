@@ -1754,19 +1754,55 @@ class SecurityGroupVisualizer {
                 font: { color: 'white' }
             },
             cidrInternet: {
-                color: { background: '#E74C3C', border: '#C0392B' }, // Red - internet-routable
-                shape: 'ellipse',
-                font: { color: 'white' }
+                color: { background: 'transparent', border: 'transparent' }, // Red - internet-routable
+                shape: 'text',
+                font: { 
+                    color: '#E74C3C',
+                    size: 14,
+                    face: 'monospace',
+                    strokeWidth: 0
+                },
+                shadow: {
+                    enabled: true,
+                    color: '#E74C3C',
+                    size: 15,
+                    x: 0,
+                    y: 0
+                }
             },
             cidrPrivate: {
-                color: { background: '#4A90E2', border: '#2E5C8A' }, // Blue - private addresses only
-                shape: 'ellipse',
-                font: { color: 'white' }
+                color: { background: 'transparent', border: 'transparent' }, // Blue - private addresses only
+                shape: 'text',
+                font: { 
+                    color: '#4A90E2',
+                    size: 14,
+                    face: 'monospace',
+                    strokeWidth: 0
+                },
+                shadow: {
+                    enabled: true,
+                    color: '#4A90E2',
+                    size: 15,
+                    x: 0,
+                    y: 0
+                }
             },
             cidrInternal: {
-                color: { background: '#27AE60', border: '#1E8449' }, // Green - within VPC
-                shape: 'ellipse',
-                font: { color: 'white' }
+                color: { background: 'transparent', border: 'transparent' }, // Green - within VPC
+                shape: 'text',
+                font: { 
+                    color: '#27AE60',
+                    size: 14,
+                    face: 'monospace',
+                    strokeWidth: 0
+                },
+                shadow: {
+                    enabled: true,
+                    color: '#27AE60',
+                    size: 15,
+                    x: 0,
+                    y: 0
+                }
             },
             prefixListInternet: {
                 color: { background: '#E74C3C', border: '#C0392B' }, // Red - internet-routable
