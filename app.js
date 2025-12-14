@@ -3,7 +3,8 @@
 
 class SecurityGroupVisualizer {
     constructor() {
-        this.data = {
+        // Global data store (shared across all analyses)
+        this.globalData = {
             securityGroups: null,
             networkInterfaces: null,
             instances: null,
@@ -11,24 +12,77 @@ class SecurityGroupVisualizer {
             vpcs: null
         };
 
+        // Analyses by VPC ID
+        this.analyses = new Map(); // VPC ID -> { vpcId, vpcName, sgCount, data }
+
+        // Current view state
+        this.currentView = 'list'; // 'list' or 'detail'
+        this.currentVpcId = null;
+
+        // Staged files for upload (not processed until Create is clicked)
+        this.stagedFiles = [];
+
+        // Graph state (for detail view)
         this.network = null;
         this.nodes = [];
         this.edges = [];
         this.edgeRules = new Map(); // Map edge ID to rule details
         this._cachedEnis = null; // Cache for extracted network interfaces
         this.selectedVpcId = ''; // Selected VPC ID for filtering
-        this.sidebarCollapsed = false;
-        this.allFilesUploadedOnce = false; // Track if all files have been uploaded at least once
 
         this.init();
     }
 
     init() {
+        this.setupNavigation();
         this.setupFileUpload();
-        this.setupVpcFilter();
-        this.setupSidebarToggle();
-        this.updateStatus();
-        this.clearVisualization(); // Show initial placeholder
+        this.setupNodeDetails();
+        this.updateAnalysesList();
+        this.showListView();
+    }
+
+    setupNavigation() {
+        // Breadcrumb navigation
+        document.querySelectorAll('.breadcrumb-item[data-view]').forEach(item => {
+            item.addEventListener('click', (e) => {
+                e.preventDefault();
+                const view = item.dataset.view;
+                if (view === 'list') {
+                    this.showListView();
+                }
+            });
+        });
+
+        // Create Analysis button
+        const createBtn = document.getElementById('create-analysis-btn');
+        if (createBtn) {
+            createBtn.addEventListener('click', () => {
+                this.showUploadModal();
+            });
+        }
+
+        // Modal close handlers
+        const modalClose = document.getElementById('modal-close');
+        const modalCancel = document.getElementById('modal-cancel');
+        const modalCreate = document.getElementById('modal-create');
+        const modalOverlay = document.getElementById('upload-modal');
+        
+        if (modalClose) {
+            modalClose.addEventListener('click', () => this.hideUploadModal());
+        }
+        if (modalCancel) {
+            modalCancel.addEventListener('click', () => this.hideUploadModal());
+        }
+        if (modalCreate) {
+            modalCreate.addEventListener('click', () => this.processStagedFiles());
+        }
+        if (modalOverlay) {
+            modalOverlay.addEventListener('click', (e) => {
+                if (e.target === modalOverlay) {
+                    this.hideUploadModal();
+                }
+            });
+        }
     }
 
     setupFileUpload() {
@@ -50,38 +104,267 @@ class SecurityGroupVisualizer {
         }
     }
 
-    setupVpcFilter() {
-        const vpcSelect = document.getElementById('vpc-select');
-        vpcSelect.addEventListener('change', (e) => {
-            this.selectedVpcId = e.target.value;
-            this.updateVisualization();
-        });
-    }
 
-    setupSidebarToggle() {
-        const toggle = document.getElementById('sidebar-toggle');
-        const sidebar = document.querySelector('.sidebar');
+    setupNodeDetails() {
+        const toggle = document.getElementById('node-details-toggle');
+        const header = document.getElementById('node-details-header');
+        const panel = document.getElementById('node-details-panel');
         
-        toggle.addEventListener('click', () => {
-            this.sidebarCollapsed = !this.sidebarCollapsed;
-            this.updateSidebarState();
-        });
-    }
-
-    updateSidebarState() {
-        const sidebar = document.querySelector('.sidebar');
-        const toggle = document.getElementById('sidebar-toggle');
-        const toggleIcon = toggle.querySelector('svg path');
-        
-        if (this.sidebarCollapsed) {
-            sidebar.classList.add('collapsed');
-            // Rotate arrow to point right
-            toggleIcon.setAttribute('d', 'M15 18l-6-6 6-6');
-        } else {
-            sidebar.classList.remove('collapsed');
-            // Rotate arrow to point left
-            toggleIcon.setAttribute('d', 'M9 18l6-6-6-6');
+        if (toggle) {
+            toggle.addEventListener('click', () => {
+                panel.classList.toggle('collapsed');
+                toggle.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+            });
         }
+        
+        if (header) {
+            header.addEventListener('click', () => {
+                panel.classList.toggle('collapsed');
+                if (toggle) {
+                    toggle.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+                }
+            });
+        }
+    }
+
+    showUploadModal() {
+        const modal = document.getElementById('upload-modal');
+        if (modal) {
+            modal.classList.add('visible');
+            // Clear staged files and reset UI
+            this.stagedFiles = [];
+            const createBtn = document.getElementById('modal-create');
+            if (createBtn) {
+                createBtn.disabled = true;
+            }
+            this.updateStagedFilesDisplay();
+        }
+    }
+
+    hideUploadModal() {
+        const modal = document.getElementById('upload-modal');
+        if (modal) {
+            modal.classList.remove('visible');
+            // Clear staged files
+            this.stagedFiles = [];
+            const fileInput = document.getElementById('file-upload-input');
+            if (fileInput) {
+                fileInput.value = '';
+            }
+        }
+    }
+
+    showListView() {
+        this.currentView = 'list';
+        document.getElementById('list-view').style.display = 'block';
+        document.getElementById('detail-view').classList.remove('active');
+        this.updateBreadcrumbs('list');
+        this.updateAnalysesList();
+    }
+
+    showDetailView(vpcId) {
+        this.currentView = 'detail';
+        this.currentVpcId = vpcId;
+        document.getElementById('list-view').style.display = 'none';
+        document.getElementById('detail-view').classList.add('active');
+        this.updateBreadcrumbs('detail', vpcId);
+        this.selectedVpcId = vpcId;
+        this.updateVisualization();
+    }
+
+    updateBreadcrumbs(view, vpcId = null) {
+        const breadcrumbs = document.getElementById('breadcrumbs');
+        if (!breadcrumbs) return;
+
+        if (view === 'list') {
+            breadcrumbs.innerHTML = `
+                <a href="#" class="breadcrumb-item" data-view="list">Security Groups</a>
+                <span class="breadcrumb-separator">›</span>
+                <span class="breadcrumb-item current">Ingress Analysis</span>
+            `;
+            // Re-attach event listener
+            const item = breadcrumbs.querySelector('.breadcrumb-item[data-view]');
+            if (item) {
+                item.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    this.showListView();
+                });
+            }
+        } else if (view === 'detail' && vpcId) {
+            const analysis = this.analyses.get(vpcId);
+            const vpcName = analysis ? analysis.vpcName : vpcId;
+            breadcrumbs.innerHTML = `
+                <a href="#" class="breadcrumb-item" data-view="list">Security Groups</a>
+                <span class="breadcrumb-separator">›</span>
+                <a href="#" class="breadcrumb-item" data-view="list">Ingress Analysis</a>
+                <span class="breadcrumb-separator">›</span>
+                <span class="breadcrumb-item current">${vpcName}</span>
+            `;
+            // Re-attach event listeners
+            breadcrumbs.querySelectorAll('.breadcrumb-item[data-view]').forEach(item => {
+                item.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    this.showListView();
+                });
+            });
+        }
+    }
+
+    updateAnalysesList() {
+        const listItems = document.getElementById('analyses-list-items');
+        if (!listItems) return;
+
+        if (this.analyses.size === 0) {
+            listItems.innerHTML = `
+                <div class="empty-state">
+                    <div class="empty-state-icon">📊</div>
+                    <div class="empty-state-title">No analyses yet</div>
+                    <div class="empty-state-description">Click "Create Analysis" to upload AWS API JSON files and create your first analysis.</div>
+                </div>
+            `;
+            return;
+        }
+
+        const items = Array.from(this.analyses.values())
+            .sort((a, b) => (a.vpcName || a.vpcId).localeCompare(b.vpcName || b.vpcId));
+
+        listItems.innerHTML = items.map(analysis => {
+            const vpcName = analysis.vpcName || analysis.vpcId;
+            return `
+                <div class="list-item" data-vpc-id="${analysis.vpcId}">
+                    <div class="list-item-name" data-action="view">${vpcName}</div>
+                    <div class="list-item-meta">${analysis.sgCount} security groups</div>
+                    <div class="list-item-actions">
+                        <div class="actions-menu">
+                            <button class="actions-button" data-action="menu">⋯</button>
+                            <div class="actions-dropdown">
+                                <div class="actions-dropdown-item danger" data-action="delete">Delete</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        // Attach event listeners
+        listItems.querySelectorAll('.list-item-name[data-action="view"]').forEach(item => {
+            item.addEventListener('click', (e) => {
+                const listItem = e.target.closest('.list-item');
+                const vpcId = listItem.dataset.vpcId;
+                this.showDetailView(vpcId);
+            });
+        });
+
+        listItems.querySelectorAll('.actions-button[data-action="menu"]').forEach(button => {
+            button.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const dropdown = button.nextElementSibling;
+                // Close other dropdowns
+                document.querySelectorAll('.actions-dropdown.visible').forEach(d => {
+                    if (d !== dropdown) d.classList.remove('visible');
+                });
+                dropdown.classList.toggle('visible');
+            });
+        });
+
+        listItems.querySelectorAll('.actions-dropdown-item[data-action="delete"]').forEach(item => {
+            item.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const listItem = e.target.closest('.list-item');
+                const vpcId = listItem.dataset.vpcId;
+                if (confirm(`Delete analysis for ${this.analyses.get(vpcId)?.vpcName || vpcId}?`)) {
+                    this.deleteAnalysis(vpcId);
+                }
+            });
+        });
+
+        // Close dropdowns when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.actions-menu')) {
+                document.querySelectorAll('.actions-dropdown.visible').forEach(d => {
+                    d.classList.remove('visible');
+                });
+            }
+        });
+    }
+
+    createOrUpdateAnalyses() {
+        // Extract VPCs from data
+        const vpcs = this.extractVpcsFromData();
+        const vpcIdToName = new Map();
+        
+        // Get VPC names
+        if (this.globalData.vpcs) {
+            const vpcsFromApi = this.extractVpcs(this.globalData.vpcs);
+            vpcsFromApi.forEach(vpc => {
+                if (vpc.Tags) {
+                    const nameTag = vpc.Tags.find(t => t.Key === 'Name');
+                    if (nameTag) {
+                        vpcIdToName.set(vpc.VpcId, nameTag.Value);
+                    }
+                }
+            });
+        }
+
+        // Count security groups per VPC
+        const vpcGroupCounts = new Map();
+        if (this.globalData.securityGroups) {
+            const securityGroups = this.extractSecurityGroups(this.globalData.securityGroups);
+            securityGroups.forEach(sg => {
+                if (sg.VpcId) {
+                    vpcGroupCounts.set(sg.VpcId, (vpcGroupCounts.get(sg.VpcId) || 0) + 1);
+                }
+            });
+        }
+
+        // Create or update analyses for each VPC
+        vpcs.forEach(vpcId => {
+            const existing = this.analyses.get(vpcId);
+            const analysis = {
+                vpcId: vpcId,
+                vpcName: vpcIdToName.get(vpcId) || existing?.vpcName || null,
+                sgCount: vpcGroupCounts.get(vpcId) || 0,
+                data: { ...this.globalData } // Copy current data (update existing analyses)
+            };
+            this.analyses.set(vpcId, analysis);
+        });
+
+        this.updateAnalysesList();
+        
+        // If viewing a detail that was updated, refresh the visualization
+        if (this.currentView === 'detail' && this.currentVpcId && this.analyses.has(this.currentVpcId)) {
+            this.updateVisualization();
+        }
+    }
+
+    extractVpcsFromData() {
+        const vpcIds = new Set();
+        
+        // From VPCs API
+        if (this.globalData.vpcs) {
+            const vpcs = this.extractVpcs(this.globalData.vpcs);
+            vpcs.forEach(vpc => {
+                if (vpc.VpcId) vpcIds.add(vpc.VpcId);
+            });
+        }
+        
+        // From Security Groups
+        if (this.globalData.securityGroups) {
+            const securityGroups = this.extractSecurityGroups(this.globalData.securityGroups);
+            securityGroups.forEach(sg => {
+                if (sg.VpcId) vpcIds.add(sg.VpcId);
+            });
+        }
+        
+        return Array.from(vpcIds);
+    }
+
+    deleteAnalysis(vpcId) {
+        this.analyses.delete(vpcId);
+        if (this.currentVpcId === vpcId) {
+            this.showListView();
+        }
+        this.updateAnalysesList();
     }
 
     detectApiType(json) {
@@ -147,8 +430,6 @@ class SecurityGroupVisualizer {
         const files = Array.from(event.target.files);
         if (files.length === 0) return;
         
-        const statusDiv = document.getElementById('upload-status');
-        const results = [];
         const apiTypeNames = {
             'securityGroups': 'Security Groups',
             'networkInterfaces': 'Network Interfaces',
@@ -157,9 +438,7 @@ class SecurityGroupVisualizer {
             'vpcs': 'VPCs'
         };
         
-        // Store file names for each API type
-        const loadedFiles = {};
-        
+        // Stage files (read and validate, but don't store yet)
         for (const file of files) {
             try {
                 const text = await file.text();
@@ -167,18 +446,21 @@ class SecurityGroupVisualizer {
                 const apiType = this.detectApiType(json);
                 
                 if (!apiType) {
-                    results.push({
-                        file: file.name,
+                    this.stagedFiles.push({
+                        file: file,
+                        fileName: file.name,
                         success: false,
-                        error: 'Could not detect API type'
+                        error: 'Could not detect API type',
+                        apiType: null
                     });
                     continue;
                 }
                 
-                // Check if this API type already has data
-                if (this.data[apiType]) {
-                    results.push({
-                        file: file.name,
+                // Check if this API type already has data in globalData
+                if (this.globalData[apiType]) {
+                    this.stagedFiles.push({
+                        file: file,
+                        fileName: file.name,
                         success: false,
                         error: `${apiTypeNames[apiType]} already loaded`,
                         apiType: apiType
@@ -186,53 +468,145 @@ class SecurityGroupVisualizer {
                     continue;
                 }
                 
-                this.data[apiType] = json;
-                if (!loadedFiles[apiType]) {
-                    loadedFiles[apiType] = [];
+                // Check if this API type is already staged
+                const alreadyStaged = this.stagedFiles.some(sf => sf.apiType === apiType && sf.success);
+                if (alreadyStaged) {
+                    this.stagedFiles.push({
+                        file: file,
+                        fileName: file.name,
+                        success: false,
+                        error: `${apiTypeNames[apiType]} already staged`,
+                        apiType: apiType
+                    });
+                    continue;
                 }
-                loadedFiles[apiType].push(file.name);
-                results.push({
-                    file: file.name,
+                
+                this.stagedFiles.push({
+                    file: file,
+                    fileName: file.name,
                     success: true,
-                    apiType: apiType
+                    apiType: apiType,
+                    json: json
                 });
                 
             } catch (error) {
-                results.push({
-                    file: file.name,
+                this.stagedFiles.push({
+                    file: file,
+                    fileName: file.name,
                     success: false,
-                    error: error.message
+                    error: error.message,
+                    apiType: null
                 });
             }
         }
         
-        // Update upload status
-        const successCount = results.filter(r => r.success).length;
-        const failedCount = results.filter(r => !r.success).length;
+        this.updateStagedFilesDisplay();
+        
+        // Reset the input to allow re-uploading the same files
+        event.target.value = '';
+    }
+
+    updateStagedFilesDisplay() {
+        const statusDiv = document.getElementById('upload-status');
+        const createBtn = document.getElementById('modal-create');
+        
+        const successCount = this.stagedFiles.filter(f => f.success).length;
+        const failedCount = this.stagedFiles.filter(f => !f.success).length;
         
         if (statusDiv) {
             let statusText = '';
             if (successCount > 0) {
-                statusText = `✓ Loaded ${successCount} file(s)`;
-                statusDiv.style.color = '#28a745';
+                statusText = `✓ ${successCount} file(s) ready`;
+                statusDiv.style.color = '#1d8102';
             }
             if (failedCount > 0) {
                 statusText += (statusText ? ' | ' : '') + `✗ ${failedCount} failed`;
                 if (successCount === 0) {
-                    statusDiv.style.color = '#dc3545';
+                    statusDiv.style.color = '#d13212';
                 }
+            }
+            if (this.stagedFiles.length === 0) {
+                statusText = '';
             }
             statusDiv.textContent = statusText;
         }
         
-        this.updateStatus();
-        if (this.data.securityGroups || this.data.vpcs) {
-            this.updateVpcDropdown();
+        // Enable/disable Create button
+        if (createBtn) {
+            createBtn.disabled = successCount === 0;
         }
-        this.updateVisualization();
         
-        // Reset the input to allow re-uploading the same files
-        event.target.value = '';
+        // Update status list to show staged files
+        this.updateStagedStatus();
+    }
+
+    updateStagedStatus() {
+        const statusList = document.getElementById('status-list');
+        if (!statusList) return;
+        
+        const required = [
+            { key: 'securityGroups', label: 'Security Groups' },
+            { key: 'networkInterfaces', label: 'Network Interfaces' },
+            { key: 'instances', label: 'Instances' },
+            { key: 'prefixLists', label: 'Prefix Lists' },
+            { key: 'vpcs', label: 'VPCs' }
+        ];
+
+        statusList.innerHTML = required.map(item => {
+            // Check if staged
+            const staged = this.stagedFiles.find(sf => sf.apiType === item.key && sf.success);
+            // Check if already in globalData
+            const loaded = this.globalData[item.key] !== null;
+            
+            let statusClass = 'missing';
+            let statusText = item.label;
+            
+            if (staged) {
+                statusClass = 'staged';
+                statusText = `${item.label} (${staged.fileName})`;
+            } else if (loaded) {
+                statusClass = 'loaded';
+            }
+            
+            return `
+                <li>
+                    <span class="status-indicator ${statusClass}"></span>
+                    ${statusText}
+                </li>
+            `;
+        }).join('');
+        
+        // Show failed files
+        const failedFiles = this.stagedFiles.filter(f => !f.success);
+        if (failedFiles.length > 0) {
+            const failedHtml = failedFiles.map(f => `
+                <li style="color: #d13212; font-size: 12px;">
+                    <span class="status-indicator missing"></span>
+                    ${f.fileName}: ${f.error}
+                </li>
+            `).join('');
+            statusList.innerHTML += failedHtml;
+        }
+    }
+
+    async processStagedFiles() {
+        const successFiles = this.stagedFiles.filter(f => f.success);
+        
+        if (successFiles.length === 0) {
+            return;
+        }
+        
+        // Store the staged files in globalData
+        successFiles.forEach(staged => {
+            this.globalData[staged.apiType] = staged.json;
+        });
+        
+        // Create or update analyses from uploaded data
+        this.createOrUpdateAnalyses();
+        
+        // Close modal and clear staged files
+        this.hideUploadModal();
+        this.updateAnalysesList();
     }
 
     updateStatus() {
@@ -246,7 +620,7 @@ class SecurityGroupVisualizer {
         ];
 
         statusList.innerHTML = required.map(item => {
-            const loaded = this.data[item.key] !== null;
+            const loaded = this.globalData[item.key] !== null;
             const statusClass = loaded ? 'loaded' : 'missing';
             return `
                 <li>
@@ -257,7 +631,7 @@ class SecurityGroupVisualizer {
         }).join('');
 
         // Check if all files are uploaded for the first time
-        const allLoaded = required.every(item => this.data[item.key] !== null);
+        const allLoaded = required.every(item => this.globalData[item.key] !== null);
         if (allLoaded && !this.allFilesUploadedOnce) {
             this.allFilesUploadedOnce = true;
             // Auto-collapse sidebar
@@ -266,103 +640,22 @@ class SecurityGroupVisualizer {
         }
     }
 
-    updateVpcDropdown() {
-        const vpcSelect = document.getElementById('vpc-select');
-        const currentValue = vpcSelect.value;
-        
-        // Clear existing options
-        vpcSelect.innerHTML = '';
-        
-        // Try to get VPCs from VPCs API first (has names and CIDR info)
-        let vpcs = [];
-        let vpcIdToName = new Map();
-        
-        if (this.data.vpcs) {
-            const vpcsFromApi = this.extractVpcs(this.data.vpcs);
-            vpcsFromApi.forEach(vpc => {
-                vpcs.push({ VpcId: vpc.VpcId });
-                // Store VPC name if available
-                if (vpc.Tags) {
-                    const nameTag = vpc.Tags.find(t => t.Key === 'Name');
-                    if (nameTag) {
-                        vpcIdToName.set(vpc.VpcId, nameTag.Value);
-                    }
-                }
-            });
+    getCurrentData() {
+        // In detail view, use the current analysis's data; otherwise use global data
+        if (this.currentView === 'detail' && this.currentVpcId) {
+            const analysis = this.analyses.get(this.currentVpcId);
+            return analysis ? analysis.data : this.globalData;
         }
-        
-        // If no VPCs from API, extract from Security Groups
-        if (vpcs.length === 0 && this.data.securityGroups) {
-            const securityGroups = this.extractSecurityGroups(this.data.securityGroups);
-            const uniqueVpcIds = new Set();
-            securityGroups.forEach(sg => {
-                if (sg.VpcId) {
-                    uniqueVpcIds.add(sg.VpcId);
-                }
-            });
-            vpcs = Array.from(uniqueVpcIds).map(vpcId => ({ VpcId: vpcId }));
-        }
-        
-        if (vpcs.length === 0) {
-            this.selectedVpcId = '';
-            return;
-        }
-        
-        // Count security groups per VPC to find the one with most groups
-        const vpcGroupCounts = new Map();
-        if (this.data.securityGroups) {
-            const securityGroups = this.extractSecurityGroups(this.data.securityGroups);
-            securityGroups.forEach(sg => {
-                if (sg.VpcId) {
-                    vpcGroupCounts.set(sg.VpcId, (vpcGroupCounts.get(sg.VpcId) || 0) + 1);
-                }
-            });
-        }
-        
-        // Populate dropdown
-        vpcs.forEach(vpc => {
-            const option = document.createElement('option');
-            option.value = vpc.VpcId;
-            
-            // Use stored name if available, otherwise just VPC ID
-            const vpcName = vpcIdToName.get(vpc.VpcId);
-            const groupCount = vpcGroupCounts.get(vpc.VpcId) || 0;
-            const label = vpcName 
-                ? `${vpcName} (${vpc.VpcId})`
-                : vpc.VpcId;
-            option.textContent = label;
-            vpcSelect.appendChild(option);
-        });
-        
-        // Restore selection if it still exists, otherwise default to VPC with most groups
-        if (currentValue && vpcs.some(v => v.VpcId === currentValue)) {
-            vpcSelect.value = currentValue;
-            this.selectedVpcId = currentValue;
-        } else {
-            // Find VPC with most security groups, or fall back to first VPC
-            let defaultVpcId = vpcs[0].VpcId;
-            let maxGroups = 0;
-            
-            vpcs.forEach(vpc => {
-                const count = vpcGroupCounts.get(vpc.VpcId) || 0;
-                if (count > maxGroups) {
-                    maxGroups = count;
-                    defaultVpcId = vpc.VpcId;
-                }
-            });
-            
-            vpcSelect.value = defaultVpcId;
-            this.selectedVpcId = defaultVpcId;
-            // Trigger visualization update
-            this.updateVisualization();
-        }
+        return this.globalData;
     }
+
 
     updateVisualization() {
         // Auto-update visualization when data changes
         try {
-            if (this.data.securityGroups) {
-                this.buildGraph();
+            const data = this.getCurrentData();
+            if (data.securityGroups) {
+                this.buildGraph(data);
                 this.renderGraph();
             } else {
                 // Clear visualization if no security groups yet
@@ -386,20 +679,27 @@ class SecurityGroupVisualizer {
         this.edgeRules.clear();
     }
 
-    buildGraph() {
+    buildGraph(data = null) {
         this.nodes = [];
         this.edges = [];
         this.edgeRules.clear();
         this._cachedEnis = null; // Clear cache for new graph build
 
+        const currentData = data || this.getCurrentData();
+        
+        // Clear cache when switching data sources
+        if (data) {
+            this._cachedEnis = null;
+        }
+
         // Handle case where security groups aren't loaded yet
-        if (!this.data.securityGroups) {
+        if (!currentData.securityGroups) {
             return;
         }
 
-        const sgData = this.data.securityGroups;
-        const prefixLists = this.parsePrefixLists();
-        const vpcCidrs = this.parseVpcCidrs(); // Map VPC ID -> array of CIDR blocks
+        const sgData = currentData.securityGroups;
+        const prefixLists = this.parsePrefixLists(currentData);
+        const vpcCidrs = this.parseVpcCidrs(currentData); // Map VPC ID -> array of CIDR blocks
         
         // Get CIDR blocks for the selected VPC
         let allVpcCidrBlocks = [];
@@ -450,7 +750,8 @@ class SecurityGroupVisualizer {
                 group: groupType,
                 title: `Security Group: ${sg.GroupId}\nVPC: ${sg.VpcId || 'default'}\nName: ${sg.GroupName || 'N/A'}${isInternal ? '\nInternal-only (all ingress from within VPC)' : ''}`,
                 sgId: sg.GroupId,
-                sgData: sg
+                sgData: sg,
+                fixed: false  // Allow physics to position, but prevent manual dragging
             });
         });
 
@@ -540,11 +841,12 @@ class SecurityGroupVisualizer {
         return [];
     }
 
-    parsePrefixLists() {
+    parsePrefixLists(data = null) {
         const map = new Map();
-        if (!this.data.prefixLists) return map;
+        const currentData = data || this.getCurrentData();
+        if (!currentData.prefixLists) return map;
 
-        const prefixLists = this.extractPrefixLists(this.data.prefixLists);
+        const prefixLists = this.extractPrefixLists(currentData.prefixLists);
         prefixLists.forEach(pl => {
             map.set(pl.PrefixListId, pl);
         });
@@ -567,10 +869,11 @@ class SecurityGroupVisualizer {
         const id = sg.GroupId || '';
         
         // Try to get instance name from network interfaces
-        if (this.data.networkInterfaces) {
-            const eni = this.findEniForSecurityGroup(sg.GroupId);
+        const currentData = this.getCurrentData();
+        if (currentData.networkInterfaces) {
+            const eni = this.findEniForSecurityGroup(sg.GroupId, currentData);
             if (eni && eni.Attachment && eni.Attachment.InstanceId) {
-                const instance = this.findInstance(eni.Attachment.InstanceId);
+                const instance = this.findInstance(eni.Attachment.InstanceId, currentData);
                 if (instance && instance.Tags) {
                     const nameTag = instance.Tags.find(t => t.Key === 'Name');
                     if (nameTag) {
@@ -583,24 +886,30 @@ class SecurityGroupVisualizer {
         return name ? `${name}\n(${id})` : id;
     }
 
-    findEniForSecurityGroup(sgId) {
+    findEniForSecurityGroup(sgId, data = null) {
         // Use cached ENIs to avoid repeated extraction
+        const currentData = data || this.getCurrentData();
         if (this._cachedEnis === null) {
-            this._cachedEnis = this.extractNetworkInterfaces(this.data.networkInterfaces);
+            if (currentData.networkInterfaces) {
+                this._cachedEnis = this.extractNetworkInterfaces(currentData.networkInterfaces);
+            }
         }
-        return this._cachedEnis.find(eni => 
+        return this._cachedEnis ? this._cachedEnis.find(eni => 
             eni.Groups && eni.Groups.some(g => g.GroupId === sgId)
-        );
+        ) : null;
     }
 
-    findAllEnisForSecurityGroup(sgId) {
+    findAllEnisForSecurityGroup(sgId, data = null) {
         // Find all network interfaces associated with a security group
+        const currentData = data || this.getCurrentData();
         if (this._cachedEnis === null) {
-            this._cachedEnis = this.extractNetworkInterfaces(this.data.networkInterfaces);
+            if (currentData.networkInterfaces) {
+                this._cachedEnis = this.extractNetworkInterfaces(currentData.networkInterfaces);
+            }
         }
-        return this._cachedEnis.filter(eni => 
+        return this._cachedEnis ? this._cachedEnis.filter(eni => 
             eni.Groups && eni.Groups.some(g => g.GroupId === sgId)
-        );
+        ) : [];
     }
 
     getEniInfo(eni) {
@@ -639,9 +948,10 @@ class SecurityGroupVisualizer {
         return [];
     }
 
-    findInstance(instanceId) {
-        if (!this.data.instances) return null;
-        const instances = this.extractInstances(this.data.instances);
+    findInstance(instanceId, data = null) {
+        const currentData = data || this.getCurrentData();
+        if (!currentData.instances) return null;
+        const instances = this.extractInstances(currentData.instances);
         return instances.find(i => i.InstanceId === instanceId);
     }
 
@@ -654,15 +964,16 @@ class SecurityGroupVisualizer {
         return [];
     }
 
-    parseVpcCidrs() {
+    parseVpcCidrs(data = null) {
         // Returns a Map: VPC ID -> array of CIDR blocks
         const vpcCidrMap = new Map();
+        const currentData = data || this.getCurrentData();
         
-        if (!this.data.vpcs) {
+        if (!currentData.vpcs) {
             return vpcCidrMap;
         }
-
-        const vpcs = this.extractVpcs(this.data.vpcs);
+        
+        const vpcs = this.extractVpcs(currentData.vpcs);
         vpcs.forEach(vpc => {
             const cidrBlocks = [];
             
@@ -862,7 +1173,8 @@ class SecurityGroupVisualizer {
                 label: cidr,
                 group: groupType,
                 title: `CIDR: ${cidr}${isInternal ? ' (within VPC)' : ''}`,
-                cidr: cidr
+                cidr: cidr,
+                fixed: false
             });
         }
         return nodeId;
@@ -902,7 +1214,8 @@ class SecurityGroupVisualizer {
                 label: label,
                 group: 'prefixList',
                 title: `Prefix List: ${prefixListId}`,
-                prefixListId: prefixListId
+                prefixListId: prefixListId,
+                fixed: false
             });
         }
         return nodeId;
@@ -1023,7 +1336,9 @@ class SecurityGroupVisualizer {
                 hover: true,
                 tooltipDelay: 100,
                 zoomView: true,
-                dragView: true
+                dragView: true,
+                dragNodes: true,  // Allow dragging, but we'll prevent "sticky" clicks
+                selectConnectedEdges: false
             }
         };
 
@@ -1039,6 +1354,134 @@ class SecurityGroupVisualizer {
         }
 
         this.network = new vis.Network(container, data, options);
+
+        // Track mouse events to distinguish clicks from drags
+        // Listen to mousedown BEFORE vis-network processes it
+        let mouseDownNode = null;
+        let mouseDownNodePosition = null;
+        let mouseDownScreenPosition = null;
+        let hasMoved = false;
+        let dragNodesEnabled = true;
+        let restoreAnimationFrame = null;
+        const DRAG_THRESHOLD = 5; // pixels
+
+        // Track mouse position on the canvas - use DOM events directly
+        const canvas = container.querySelector('canvas');
+        let mouseMoveHandler = null;
+        let mouseUpHandler = null;
+        let mouseDownHandler = null;
+
+        // Listen to mousedown on the container to intercept node clicks before vis-network processes them
+        if (container) {
+            mouseDownHandler = (e) => {
+                // Convert screen coordinates to canvas coordinates
+                const canvasRect = canvas ? canvas.getBoundingClientRect() : container.getBoundingClientRect();
+                const canvasX = e.clientX - canvasRect.left;
+                const canvasY = e.clientY - canvasRect.top;
+                
+                // Get node at mouse position
+                const nodeId = this.network.getNodeAt({ x: canvasX, y: canvasY });
+                
+                if (nodeId !== undefined && nodeId !== null) {
+                    mouseDownNode = nodeId;
+                    const positions = this.network.getPositions([mouseDownNode]);
+                    if (positions[mouseDownNode]) {
+                        mouseDownNodePosition = { x: positions[mouseDownNode].x, y: positions[mouseDownNode].y };
+                    }
+                    hasMoved = false;
+                    mouseDownScreenPosition = { x: e.clientX, y: e.clientY };
+                    
+                    // Track mouse movement to detect intentional drags
+                    // Don't disable dragNodes here - let vis-network start the drag, we'll handle it in dragStart
+                    mouseMoveHandler = (e) => {
+                        if (mouseDownScreenPosition && mouseDownNode) {
+                            const dx = e.clientX - mouseDownScreenPosition.x;
+                            const dy = e.clientY - mouseDownScreenPosition.y;
+                            const distance = Math.sqrt(dx * dx + dy * dy);
+                            
+                            if (distance > DRAG_THRESHOLD && !hasMoved) {
+                                hasMoved = true;
+                                // Stop position restoration
+                                if (restoreAnimationFrame) {
+                                    cancelAnimationFrame(restoreAnimationFrame);
+                                    restoreAnimationFrame = null;
+                                }
+                                // Re-enable dragging if it was disabled
+                                if (!dragNodesEnabled) {
+                                    this.network.setOptions({ interaction: { dragNodes: true, dragView: true } });
+                                    dragNodesEnabled = true;
+                                }
+                            }
+                        }
+                    };
+                    
+                    mouseUpHandler = () => {
+                        // Stop position restoration
+                        if (restoreAnimationFrame) {
+                            cancelAnimationFrame(restoreAnimationFrame);
+                            restoreAnimationFrame = null;
+                        }
+                        
+                        // Clean up event listeners
+                        if (canvas) {
+                            canvas.removeEventListener('mousemove', mouseMoveHandler);
+                            canvas.removeEventListener('mouseup', mouseUpHandler);
+                        }
+                        // Also remove from document to catch mouseup outside canvas
+                        document.removeEventListener('mouseup', mouseUpHandler);
+                        mouseMoveHandler = null;
+                        mouseUpHandler = null;
+                        
+                        // If it was a click (no movement), restore position
+                        if (mouseDownNode && mouseDownNodePosition && !hasMoved) {
+                            this.network.moveNode(mouseDownNode, mouseDownNodePosition.x, mouseDownNodePosition.y);
+                        }
+                        
+                        // Re-enable dragging if it was disabled (shouldn't be needed, but safety net)
+                        if (!dragNodesEnabled) {
+                            this.network.setOptions({ interaction: { dragNodes: true, dragView: true } });
+                            dragNodesEnabled = true;
+                        }
+                        
+                        // Reset tracking
+                        mouseDownNode = null;
+                        mouseDownNodePosition = null;
+                        mouseDownScreenPosition = null;
+                        hasMoved = false;
+                    };
+                    
+                    canvas.addEventListener('mousemove', mouseMoveHandler);
+                    canvas.addEventListener('mouseup', mouseUpHandler);
+                    // Also listen on document to catch mouseup outside canvas
+                    document.addEventListener('mouseup', mouseUpHandler);
+                }
+            };
+            container.addEventListener('mousedown', mouseDownHandler, { capture: true });
+        }
+
+        // Handle dragStart: if no movement detected, disable dragging and restore position
+        this.network.on('dragStart', (params) => {
+            if (params.nodes && params.nodes.length > 0 && mouseDownNode && mouseDownNodePosition && !hasMoved) {
+                // Disable dragging and view dragging to prevent movement
+                this.network.setOptions({ interaction: { dragNodes: false, dragView: false } });
+                dragNodesEnabled = false;
+                // Restore position in case vis-network already moved it slightly
+                this.network.moveNode(mouseDownNode, mouseDownNodePosition.x, mouseDownNodePosition.y);
+                
+                // Start continuous position restoration until movement is detected
+                const restorePosition = () => {
+                    if (mouseDownNode && mouseDownNodePosition && !hasMoved) {
+                        this.network.moveNode(mouseDownNode, mouseDownNodePosition.x, mouseDownNodePosition.y);
+                        restoreAnimationFrame = requestAnimationFrame(restorePosition);
+                    } else {
+                        restoreAnimationFrame = null;
+                    }
+                };
+                if (!restoreAnimationFrame) {
+                    restoreAnimationFrame = requestAnimationFrame(restorePosition);
+                }
+            }
+        });
 
         // Handle edge click to show rule details
         this.network.on('click', (params) => {
@@ -1103,7 +1546,9 @@ class SecurityGroupVisualizer {
 
     hideEdgeDetails() {
         const panel = document.getElementById('details-panel');
-        panel.classList.remove('visible');
+        if (panel) {
+            panel.classList.remove('visible');
+        }
     }
 
     showNodeDetails(node) {
@@ -1136,8 +1581,9 @@ class SecurityGroupVisualizer {
         </div>`;
 
         // Network Interfaces
-        if (this.data.networkInterfaces) {
-            const enis = this.findAllEnisForSecurityGroup(sg.GroupId);
+        const currentData = this.getCurrentData();
+        if (currentData.networkInterfaces) {
+            const enis = this.findAllEnisForSecurityGroup(sg.GroupId, currentData);
             if (enis.length > 0) {
                 html += `<div class="detail-section">
                     <h4>Network Interfaces (${enis.length})</h4>
@@ -1152,7 +1598,7 @@ class SecurityGroupVisualizer {
                     }
                     
                     if (eni.Attachment && eni.Attachment.InstanceId) {
-                        const instance = this.findInstance(eni.Attachment.InstanceId);
+                        const instance = this.findInstance(eni.Attachment.InstanceId, currentData);
                         if (instance) {
                             let instanceInfo = `Instance: ${eni.Attachment.InstanceId}`;
                             if (instance.Tags) {
