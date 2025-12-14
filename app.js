@@ -30,6 +30,9 @@ class SecurityGroupVisualizer {
         this._cachedEnis = null; // Cache for extracted network interfaces
         this.selectedVpcId = ''; // Selected VPC ID for filtering
 
+        // Load saved data from localStorage
+        this.loadFromStorage();
+
         this.init();
     }
 
@@ -38,7 +41,89 @@ class SecurityGroupVisualizer {
         this.setupFileUpload();
         this.setupNodeDetails();
         this.updateAnalysesList();
-        this.showListView();
+        
+        // Restore view state if we have saved data
+        if (this.analyses.size > 0) {
+            // If we were viewing a detail view, restore it
+            if (this.currentView === 'detail' && this.currentVpcId && this.analyses.has(this.currentVpcId)) {
+                this.showDetailView(this.currentVpcId);
+            } else {
+                this.showListView();
+            }
+        } else {
+            this.showListView();
+        }
+    }
+
+    saveToStorage() {
+        try {
+            // Save globalData
+            localStorage.setItem('secviz_globalData', JSON.stringify(this.globalData));
+            
+            // Save analyses (convert Map to array)
+            const analysesArray = Array.from(this.analyses.entries()).map(([vpcId, analysis]) => ({
+                vpcId,
+                vpcName: analysis.vpcName,
+                sgCount: analysis.sgCount,
+                data: analysis.data
+            }));
+            localStorage.setItem('secviz_analyses', JSON.stringify(analysesArray));
+            
+            // Save view state
+            localStorage.setItem('secviz_currentView', this.currentView);
+            localStorage.setItem('secviz_currentVpcId', this.currentVpcId || '');
+        } catch (error) {
+            console.warn('Failed to save to localStorage:', error);
+        }
+    }
+
+    loadFromStorage() {
+        try {
+            // Load globalData
+            const savedGlobalData = localStorage.getItem('secviz_globalData');
+            if (savedGlobalData) {
+                this.globalData = JSON.parse(savedGlobalData);
+            }
+            
+            // Load analyses (convert array back to Map)
+            const savedAnalyses = localStorage.getItem('secviz_analyses');
+            if (savedAnalyses) {
+                const analysesArray = JSON.parse(savedAnalyses);
+                this.analyses = new Map();
+                analysesArray.forEach(({ vpcId, vpcName, sgCount, data }) => {
+                    this.analyses.set(vpcId, {
+                        vpcId,
+                        vpcName,
+                        sgCount,
+                        data
+                    });
+                });
+            }
+            
+            // Load view state
+            const savedView = localStorage.getItem('secviz_currentView');
+            if (savedView && (savedView === 'list' || savedView === 'detail')) {
+                this.currentView = savedView;
+            }
+            
+            const savedVpcId = localStorage.getItem('secviz_currentVpcId');
+            if (savedVpcId) {
+                this.currentVpcId = savedVpcId;
+            }
+        } catch (error) {
+            console.warn('Failed to load from localStorage:', error);
+            // If loading fails, start fresh
+            this.globalData = {
+                securityGroups: null,
+                networkInterfaces: null,
+                instances: null,
+                prefixLists: null,
+                vpcs: null
+            };
+            this.analyses = new Map();
+            this.currentView = 'list';
+            this.currentVpcId = null;
+        }
     }
 
     setupNavigation() {
@@ -156,10 +241,12 @@ class SecurityGroupVisualizer {
 
     showListView() {
         this.currentView = 'list';
+        this.currentVpcId = null;
         document.getElementById('list-view').style.display = 'block';
         document.getElementById('detail-view').classList.remove('active');
         this.updateBreadcrumbs('list');
         this.updateAnalysesList();
+        this.saveToStorage();
     }
 
     showDetailView(vpcId) {
@@ -170,6 +257,7 @@ class SecurityGroupVisualizer {
         this.updateBreadcrumbs('detail', vpcId);
         this.selectedVpcId = vpcId;
         this.updateVisualization();
+        this.saveToStorage();
     }
 
     updateBreadcrumbs(view, vpcId = null) {
@@ -289,8 +377,14 @@ class SecurityGroupVisualizer {
     }
 
     createOrUpdateAnalyses() {
-        // Extract VPCs from data
+        // Extract VPCs from current globalData
         const vpcs = this.extractVpcsFromData();
+        this.createOrUpdateAnalysesForVpcs(vpcs);
+    }
+
+    createOrUpdateAnalysesForVpcs(vpcIds) {
+        // This method updates analyses only for the specified VPC IDs
+        // Used when re-uploading to replace data only for VPCs in the new upload
         const vpcIdToName = new Map();
         
         // Get VPC names
@@ -317,19 +411,33 @@ class SecurityGroupVisualizer {
             });
         }
 
-        // Create or update analyses for each VPC
-        vpcs.forEach(vpcId => {
+        // Create or update analyses for each specified VPC
+        // Filter resources by VPC to ensure each analysis only contains relevant data
+        vpcIds.forEach(vpcId => {
             const existing = this.analyses.get(vpcId);
+            
+            // Create VPC-filtered data
+            const filteredData = {
+                securityGroups: this.globalData.securityGroups,
+                networkInterfaces: this.filterNetworkInterfacesByVpc(vpcId),
+                instances: this.filterInstancesByVpc(vpcId),
+                prefixLists: this.globalData.prefixLists, // Account-level, keep all
+                vpcs: this.globalData.vpcs
+            };
+            
             const analysis = {
                 vpcId: vpcId,
                 vpcName: vpcIdToName.get(vpcId) || existing?.vpcName || null,
                 sgCount: vpcGroupCounts.get(vpcId) || 0,
-                data: { ...this.globalData } // Copy current data (update existing analyses)
+                data: filteredData
             };
             this.analyses.set(vpcId, analysis);
         });
 
         this.updateAnalysesList();
+        
+        // Save to localStorage
+        this.saveToStorage();
         
         // If viewing a detail that was updated, refresh the visualization
         if (this.currentView === 'detail' && this.currentVpcId && this.analyses.has(this.currentVpcId)) {
@@ -337,20 +445,72 @@ class SecurityGroupVisualizer {
         }
     }
 
-    extractVpcsFromData() {
+    filterNetworkInterfacesByVpc(vpcId) {
+        if (!this.globalData.networkInterfaces) {
+            return null;
+        }
+        
+        const allEnis = this.extractNetworkInterfaces(this.globalData.networkInterfaces);
+        const filteredEnis = allEnis.filter(eni => eni.VpcId === vpcId);
+        
+        // Return in the same format as the original data
+        if (Array.isArray(this.globalData.networkInterfaces)) {
+            return filteredEnis;
+        } else if (this.globalData.networkInterfaces.NetworkInterfaces) {
+            return {
+                ...this.globalData.networkInterfaces,
+                NetworkInterfaces: filteredEnis
+            };
+        }
+        return null;
+    }
+
+    filterInstancesByVpc(vpcId) {
+        if (!this.globalData.instances) {
+            return null;
+        }
+        
+        const allInstances = this.extractInstances(this.globalData.instances);
+        const filteredInstances = allInstances.filter(instance => instance.VpcId === vpcId);
+        
+        // Return in the same format as the original data
+        if (Array.isArray(this.globalData.instances)) {
+            return filteredInstances;
+        } else if (this.globalData.instances.Reservations) {
+            // Group instances back into reservations structure
+            const reservations = [];
+            
+            filteredInstances.forEach(instance => {
+                // Create a reservation entry for each instance
+                // (simplified - in reality reservations can have multiple instances)
+                reservations.push({
+                    Instances: [instance]
+                });
+            });
+            
+            return {
+                ...this.globalData.instances,
+                Reservations: reservations
+            };
+        }
+        return null;
+    }
+
+    extractVpcsFromData(data = null) {
+        const sourceData = data || this.globalData;
         const vpcIds = new Set();
         
         // From VPCs API
-        if (this.globalData.vpcs) {
-            const vpcs = this.extractVpcs(this.globalData.vpcs);
+        if (sourceData.vpcs) {
+            const vpcs = this.extractVpcs(sourceData.vpcs);
             vpcs.forEach(vpc => {
                 if (vpc.VpcId) vpcIds.add(vpc.VpcId);
             });
         }
         
         // From Security Groups
-        if (this.globalData.securityGroups) {
-            const securityGroups = this.extractSecurityGroups(this.globalData.securityGroups);
+        if (sourceData.securityGroups) {
+            const securityGroups = this.extractSecurityGroups(sourceData.securityGroups);
             securityGroups.forEach(sg => {
                 if (sg.VpcId) vpcIds.add(sg.VpcId);
             });
@@ -365,6 +525,8 @@ class SecurityGroupVisualizer {
             this.showListView();
         }
         this.updateAnalysesList();
+        // Save to localStorage
+        this.saveToStorage();
     }
 
     detectApiType(json) {
@@ -456,30 +618,8 @@ class SecurityGroupVisualizer {
                     continue;
                 }
                 
-                // Check if this API type already has data in globalData
-                if (this.globalData[apiType]) {
-                    this.stagedFiles.push({
-                        file: file,
-                        fileName: file.name,
-                        success: false,
-                        error: `${apiTypeNames[apiType]} already loaded`,
-                        apiType: apiType
-                    });
-                    continue;
-                }
-                
-                // Check if this API type is already staged
-                const alreadyStaged = this.stagedFiles.some(sf => sf.apiType === apiType && sf.success);
-                if (alreadyStaged) {
-                    this.stagedFiles.push({
-                        file: file,
-                        fileName: file.name,
-                        success: false,
-                        error: `${apiTypeNames[apiType]} already staged`,
-                        apiType: apiType
-                    });
-                    continue;
-                }
+                // Allow re-uploading - remove any existing staged file of the same type
+                this.stagedFiles = this.stagedFiles.filter(sf => !(sf.apiType === apiType && sf.success));
                 
                 this.stagedFiles.push({
                     file: file,
@@ -596,13 +736,27 @@ class SecurityGroupVisualizer {
             return;
         }
         
-        // Store the staged files in globalData
+        // Create a temporary data object with the new uploads merged with existing globalData
+        const newData = { ...this.globalData };
+        successFiles.forEach(staged => {
+            newData[staged.apiType] = staged.json;
+        });
+        
+        // Extract VPCs from the NEW data (before updating globalData)
+        // These are the VPCs that appear in the uploaded data
+        const vpcsInNewData = this.extractVpcsFromData(newData);
+        
+        // Update globalData with the new uploads (merge)
         successFiles.forEach(staged => {
             this.globalData[staged.apiType] = staged.json;
         });
         
-        // Create or update analyses from uploaded data
-        this.createOrUpdateAnalyses();
+        // Save to localStorage
+        this.saveToStorage();
+        
+        // Update analyses only for VPCs that appear in the new upload
+        // This replaces all data for those VPCs, leaving other VPCs unchanged
+        this.createOrUpdateAnalysesForVpcs(vpcsInNewData);
         
         // Close modal and clear staged files
         this.hideUploadModal();
