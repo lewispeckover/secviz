@@ -1888,6 +1888,50 @@ class SecurityGroupVisualizer {
 
         this.network = new vis.Network(container, data, options);
 
+        // Handle tooltip cleanup when mouse leaves canvas
+        const graphContainer = container.closest('.graph-container');
+        const networkCanvas = container.querySelector('canvas');
+        
+        if (graphContainer && networkCanvas) {
+            // Track if mouse is over canvas
+            let isMouseOverCanvas = false;
+            
+            networkCanvas.addEventListener('mouseenter', () => {
+                isMouseOverCanvas = true;
+                // Reset tooltip styles to allow vis-network to show them again
+                const tooltips = document.querySelectorAll('.vis-tooltip');
+                tooltips.forEach(tooltip => {
+                    tooltip.style.opacity = '';
+                    tooltip.style.pointerEvents = '';
+                    tooltip.style.transition = '';
+                });
+            });
+            
+            networkCanvas.addEventListener('mouseleave', () => {
+                isMouseOverCanvas = false;
+                // Hide tooltips by setting opacity and pointer-events to prevent interaction
+                const tooltips = document.querySelectorAll('.vis-tooltip');
+                tooltips.forEach(tooltip => {
+                    tooltip.style.opacity = '0';
+                    tooltip.style.pointerEvents = 'none';
+                    tooltip.style.transition = 'opacity 0.1s';
+                });
+            });
+            
+            // Also handle mouse leave on graph container (for info panel, etc.)
+            graphContainer.addEventListener('mouseleave', () => {
+                if (!isMouseOverCanvas) {
+                    // Mouse left the entire container, hide any remaining tooltips
+                    const tooltips = document.querySelectorAll('.vis-tooltip');
+                    tooltips.forEach(tooltip => {
+                        tooltip.style.opacity = '0';
+                        tooltip.style.pointerEvents = 'none';
+                        tooltip.style.transition = 'opacity 0.1s';
+                    });
+                }
+            });
+        }
+
         // Track mouse events to distinguish clicks from drags
         // Listen to mousedown BEFORE vis-network processes it
         let mouseDownNode = null;
@@ -2026,14 +2070,20 @@ class SecurityGroupVisualizer {
                 const node = this.nodes.find(n => n.id === nodeId);
                 if (node && node.sgId) {
                     this.showNodeDetails(node);
-                    this.hideEdgeDetails();
                 } else {
                     this.hideNodeDetails();
                 }
             } else if (params.edges.length > 0) {
                 const edgeId = params.edges[0];
-                this.showEdgeDetails(edgeId);
-                this.hideNodeDetails();
+                const edge = this.edges.find(e => e.id === edgeId);
+                if (edge) {
+                    const toNode = this.nodes.find(n => n.id === edge.to);
+                    const fromNode = this.nodes.find(n => n.id === edge.from);
+                    if (toNode && toNode.sgId) {
+                        // Show target node with inbound rules filtered by source
+                        this.showNodeDetails(toNode, fromNode);
+                    }
+                }
             } else {
                 // Click outside - hide all details
                 this.hideEdgeDetails();
@@ -2098,7 +2148,7 @@ class SecurityGroupVisualizer {
         }
     }
 
-    showNodeDetails(node) {
+    showNodeDetails(node, filterBySource = null) {
         const panel = document.getElementById('node-details-panel');
         const content = document.getElementById('node-details-content');
         const tabsContainer = document.getElementById('node-details-tabs');
@@ -2112,15 +2162,18 @@ class SecurityGroupVisualizer {
         const nodeTitle = sg.GroupName || sg.GroupId || 'Security Group';
         titleElement.textContent = nodeTitle;
 
+        // Determine which tab should be active
+        const activeTab = filterBySource ? 'inbound-rules' : 'details';
+
         // Create tabs
         tabsContainer.innerHTML = `
-            <button class="node-details-tab active" data-tab="details">Details</button>
-            <button class="node-details-tab" data-tab="network-interfaces">Network Interfaces</button>
-            <button class="node-details-tab" data-tab="inbound-rules">Inbound Rules</button>
+            <button class="node-details-tab ${activeTab === 'details' ? 'active' : ''}" data-tab="details">Details</button>
+            <button class="node-details-tab ${activeTab === 'network-interfaces' ? 'active' : ''}" data-tab="network-interfaces">Network Interfaces</button>
+            <button class="node-details-tab ${activeTab === 'inbound-rules' ? 'active' : ''}" data-tab="inbound-rules">Inbound Rules</button>
         `;
 
         // Details tab content
-        let detailsHtml = `<div class="node-details-tab-content active" id="tab-details">
+        let detailsHtml = `<div class="node-details-tab-content ${activeTab === 'details' ? 'active' : ''}" id="tab-details">
             <div class="detail-section">
                 <div class="detail-item">
                     <span class="detail-label">ID:</span>
@@ -2142,7 +2195,7 @@ class SecurityGroupVisualizer {
         </div>`;
 
         // Network Interfaces tab content
-        let networkInterfacesHtml = `<div class="node-details-tab-content" id="tab-network-interfaces">`;
+        let networkInterfacesHtml = `<div class="node-details-tab-content ${activeTab === 'network-interfaces' ? 'active' : ''}" id="tab-network-interfaces">`;
         if (currentData.networkInterfaces) {
             const enis = this.findAllEnisForSecurityGroup(sg.GroupId, currentData);
             if (enis.length > 0) {
@@ -2193,39 +2246,136 @@ class SecurityGroupVisualizer {
         networkInterfacesHtml += `</div>`;
 
         // Inbound Rules tab content
-        let inboundRulesHtml = `<div class="node-details-tab-content" id="tab-inbound-rules">`;
+        let inboundRulesHtml = `<div class="node-details-tab-content ${activeTab === 'inbound-rules' ? 'active' : ''}" id="tab-inbound-rules">`;
+        
         if (sg.IpPermissions && sg.IpPermissions.length > 0) {
-            inboundRulesHtml += `<ul class="eni-list">`;
-            sg.IpPermissions.forEach((permission, index) => {
-                const protocol = permission.IpProtocol === '-1' ? 'All' : (permission.IpProtocol || 'All');
-                const fromPort = permission.FromPort !== undefined ? permission.FromPort : 'Any';
-                const toPort = permission.ToPort !== undefined ? permission.ToPort : 'Any';
-                const portRange = fromPort === toPort ? String(fromPort) : `${fromPort}-${toPort}`;
-                
-                inboundRulesHtml += `<li class="eni-item">`;
-                inboundRulesHtml += `<div class="eni-id">Rule ${index + 1}</div>`;
-                inboundRulesHtml += `<div class="eni-detail">Protocol: ${protocol}</div>`;
-                inboundRulesHtml += `<div class="eni-detail">Port Range: ${portRange}</div>`;
-                
-                // Sources
-                const sources = [];
+            // Extract all unique sources for the filter dropdown
+            const allSources = new Set();
+            const sourceMap = new Map(); // Map source string to source identifier
+            
+            sg.IpPermissions.forEach((permission) => {
                 if (permission.UserIdGroupPairs && permission.UserIdGroupPairs.length > 0) {
                     permission.UserIdGroupPairs.forEach(pair => {
-                        sources.push(`Security Group: ${pair.GroupId || pair.GroupName || 'N/A'}`);
+                        const sgId = pair.GroupId || pair.GroupName || 'N/A';
+                        const sourceStr = `Security Group: ${sgId}`;
+                        allSources.add(sourceStr);
+                        sourceMap.set(sourceStr, { type: 'sg', id: sgId });
                     });
                 }
                 if (permission.IpRanges && permission.IpRanges.length > 0) {
                     permission.IpRanges.forEach(range => {
                         const cidr = range.CidrIp || '0.0.0.0/0';
                         const desc = range.Description ? ` (${range.Description})` : '';
-                        sources.push(`CIDR: ${cidr}${desc}`);
+                        const sourceStr = `CIDR: ${cidr}${desc}`;
+                        allSources.add(sourceStr);
+                        sourceMap.set(sourceStr, { type: 'cidr', id: cidr });
                     });
                 }
                 if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
                     permission.PrefixListIds.forEach(pl => {
-                        sources.push(`Prefix List: ${pl.PrefixListId || 'N/A'}`);
+                        const plId = pl.PrefixListId || 'N/A';
+                        const sourceStr = `Prefix List: ${plId}`;
+                        allSources.add(sourceStr);
+                        sourceMap.set(sourceStr, { type: 'prefixList', id: plId });
                     });
                 }
+            });
+            
+            // Determine default filter value
+            let defaultFilter = 'all';
+            if (filterBySource) {
+                // Identify source type from node properties
+                if (filterBySource.sgId) {
+                    // Security group node
+                    const matchingSource = Array.from(allSources).find(s => 
+                        s.includes(`Security Group: ${filterBySource.sgId}`) || 
+                        s.includes(filterBySource.sgId)
+                    );
+                    if (matchingSource) {
+                        defaultFilter = matchingSource;
+                    }
+                } else if (filterBySource.cidr) {
+                    // CIDR node
+                    const matchingSource = Array.from(allSources).find(s => {
+                        const cidrStr = `CIDR: ${filterBySource.cidr}`;
+                        return s === cidrStr || s.startsWith(cidrStr);
+                    });
+                    if (matchingSource) {
+                        defaultFilter = matchingSource;
+                    }
+                } else if (filterBySource.prefixListId) {
+                    // Prefix list node
+                    const matchingSource = Array.from(allSources).find(s => 
+                        s.includes(`Prefix List: ${filterBySource.prefixListId}`) || 
+                        s.includes(filterBySource.prefixListId)
+                    );
+                    if (matchingSource) {
+                        defaultFilter = matchingSource;
+                    }
+                }
+            }
+            
+            // Add filter dropdown
+            inboundRulesHtml += `
+                <div style="margin-bottom: 16px;">
+                    <label for="inbound-rules-filter" style="display: block; margin-bottom: 8px; font-weight: 500; color: #16191f;">Filter by Source:</label>
+                    <select id="inbound-rules-filter" style="width: 100%; padding: 8px; border: 1px solid #d5dbdb; border-radius: 4px; font-size: 14px; background: #ffffff;">
+                        <option value="all" ${defaultFilter === 'all' ? 'selected' : ''}>All Sources</option>
+                        ${Array.from(allSources).sort().map(source => 
+                            `<option value="${source.replace(/"/g, '&quot;')}" ${defaultFilter === source ? 'selected' : ''}>${source}</option>`
+                        ).join('')}
+                    </select>
+                </div>
+            `;
+            
+            inboundRulesHtml += `<ul class="eni-list" id="inbound-rules-list">`;
+            
+            // Store permissions data for filtering
+            const permissionsData = [];
+            sg.IpPermissions.forEach((permission, index) => {
+                const protocol = permission.IpProtocol === '-1' ? 'All' : (permission.IpProtocol || 'All');
+                const fromPort = permission.FromPort !== undefined ? permission.FromPort : 'Any';
+                const toPort = permission.ToPort !== undefined ? permission.ToPort : 'Any';
+                const portRange = fromPort === toPort ? String(fromPort) : `${fromPort}-${toPort}`;
+                
+                // Extract sources for this rule
+                const ruleSources = [];
+                if (permission.UserIdGroupPairs && permission.UserIdGroupPairs.length > 0) {
+                    permission.UserIdGroupPairs.forEach(pair => {
+                        ruleSources.push(`Security Group: ${pair.GroupId || pair.GroupName || 'N/A'}`);
+                    });
+                }
+                if (permission.IpRanges && permission.IpRanges.length > 0) {
+                    permission.IpRanges.forEach(range => {
+                        const cidr = range.CidrIp || '0.0.0.0/0';
+                        const desc = range.Description ? ` (${range.Description})` : '';
+                        ruleSources.push(`CIDR: ${cidr}${desc}`);
+                    });
+                }
+                if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
+                    permission.PrefixListIds.forEach(pl => {
+                        ruleSources.push(`Prefix List: ${pl.PrefixListId || 'N/A'}`);
+                    });
+                }
+                
+                permissionsData.push({
+                    index,
+                    protocol,
+                    portRange,
+                    sources: ruleSources,
+                    permission
+                });
+            });
+            
+            // Render all rules (filtering will be done via CSS display)
+            permissionsData.forEach(({ index, protocol, portRange, sources }) => {
+                const shouldShow = defaultFilter === 'all' || sources.some(s => s === defaultFilter);
+                const displayStyle = shouldShow ? '' : 'style="display: none;"';
+                
+                inboundRulesHtml += `<li class="eni-item" ${displayStyle}>`;
+                inboundRulesHtml += `<div class="eni-id">Rule ${index + 1}</div>`;
+                inboundRulesHtml += `<div class="eni-detail">Protocol: ${protocol}</div>`;
+                inboundRulesHtml += `<div class="eni-detail">Port Range: ${portRange}</div>`;
                 
                 if (sources.length > 0) {
                     inboundRulesHtml += `<div class="eni-detail">Sources:</div>`;
@@ -2238,6 +2388,7 @@ class SecurityGroupVisualizer {
                 
                 inboundRulesHtml += `</li>`;
             });
+            
             inboundRulesHtml += `</ul>`;
         } else {
             inboundRulesHtml += `<div class="detail-item">No inbound rules configured</div>`;
@@ -2272,6 +2423,57 @@ class SecurityGroupVisualizer {
                 }
             });
         });
+
+        // Setup inbound rules filter (if inbound rules exist)
+        if (sg.IpPermissions && sg.IpPermissions.length > 0) {
+            const filterSelect = document.getElementById('inbound-rules-filter');
+            const rulesList = document.getElementById('inbound-rules-list');
+            
+            if (filterSelect && rulesList) {
+                filterSelect.addEventListener('change', function() {
+                    const selectedSource = this.value;
+                    const allRules = rulesList.querySelectorAll('.eni-item');
+                    
+                    allRules.forEach((rule) => {
+                        // Get the rule index from the rule content
+                        const ruleIdElement = rule.querySelector('.eni-id');
+                        if (!ruleIdElement) return;
+                        
+                        const ruleMatch = ruleIdElement.textContent.match(/Rule (\d+)/);
+                        if (!ruleMatch) return;
+                        
+                        const ruleIndex = parseInt(ruleMatch[1]) - 1;
+                        const permission = sg.IpPermissions[ruleIndex];
+                        if (!permission) return;
+                        
+                        // Extract sources for this rule
+                        const ruleSources = [];
+                        if (permission.UserIdGroupPairs && permission.UserIdGroupPairs.length > 0) {
+                            permission.UserIdGroupPairs.forEach(pair => {
+                                ruleSources.push(`Security Group: ${pair.GroupId || pair.GroupName || 'N/A'}`);
+                            });
+                        }
+                        if (permission.IpRanges && permission.IpRanges.length > 0) {
+                            permission.IpRanges.forEach(range => {
+                                const cidr = range.CidrIp || '0.0.0.0/0';
+                                const desc = range.Description ? ` (${range.Description})` : '';
+                                ruleSources.push(`CIDR: ${cidr}${desc}`);
+                            });
+                        }
+                        if (permission.PrefixListIds && permission.PrefixListIds.length > 0) {
+                            permission.PrefixListIds.forEach(pl => {
+                                ruleSources.push(`Prefix List: ${pl.PrefixListId || 'N/A'}`);
+                            });
+                        }
+                        
+                        const shouldShow = selectedSource === 'all' || 
+                            ruleSources.some(s => s === selectedSource);
+                        
+                        rule.style.display = shouldShow ? '' : 'none';
+                    });
+                });
+            }
+        }
 
         // Setup toggle button and header click
         const toggle = document.getElementById('node-details-toggle');
