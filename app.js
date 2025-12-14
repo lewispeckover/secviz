@@ -308,6 +308,17 @@ class SecurityGroupVisualizer {
             return;
         }
         
+        // Count security groups per VPC to find the one with most groups
+        const vpcGroupCounts = new Map();
+        if (this.data.securityGroups) {
+            const securityGroups = this.extractSecurityGroups(this.data.securityGroups);
+            securityGroups.forEach(sg => {
+                if (sg.VpcId) {
+                    vpcGroupCounts.set(sg.VpcId, (vpcGroupCounts.get(sg.VpcId) || 0) + 1);
+                }
+            });
+        }
+        
         // Populate dropdown
         vpcs.forEach(vpc => {
             const option = document.createElement('option');
@@ -315,6 +326,7 @@ class SecurityGroupVisualizer {
             
             // Use stored name if available, otherwise just VPC ID
             const vpcName = vpcIdToName.get(vpc.VpcId);
+            const groupCount = vpcGroupCounts.get(vpc.VpcId) || 0;
             const label = vpcName 
                 ? `${vpcName} (${vpc.VpcId})`
                 : vpc.VpcId;
@@ -322,15 +334,25 @@ class SecurityGroupVisualizer {
             vpcSelect.appendChild(option);
         });
         
-        // Restore selection if it still exists, otherwise default to first VPC
+        // Restore selection if it still exists, otherwise default to VPC with most groups
         if (currentValue && vpcs.some(v => v.VpcId === currentValue)) {
             vpcSelect.value = currentValue;
             this.selectedVpcId = currentValue;
         } else {
-            // Default to first VPC
-            const firstVpcId = vpcs[0].VpcId;
-            vpcSelect.value = firstVpcId;
-            this.selectedVpcId = firstVpcId;
+            // Find VPC with most security groups, or fall back to first VPC
+            let defaultVpcId = vpcs[0].VpcId;
+            let maxGroups = 0;
+            
+            vpcs.forEach(vpc => {
+                const count = vpcGroupCounts.get(vpc.VpcId) || 0;
+                if (count > maxGroups) {
+                    maxGroups = count;
+                    defaultVpcId = vpc.VpcId;
+                }
+            });
+            
+            vpcSelect.value = defaultVpcId;
+            this.selectedVpcId = defaultVpcId;
             // Trigger visualization update
             this.updateVisualization();
         }
